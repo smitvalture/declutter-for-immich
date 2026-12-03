@@ -1,0 +1,48 @@
+# Every push to main that touches the app: if the Android native code is unchanged since the last Play build (same
+# runtime fingerprint), ship the JS as an over-the-air update to the production channel; if it changed, start a Play
+# build on EAS that is sent to the internal testing track when it finishes (as a draft while the app is a draft: roll
+# it out in Play Console). The decision runs here, not in an EAS workflow, whose jobs kept stalling before they started.
+# iPhone builds stay local (mobile/scripts/reinstall-ios.sh): no paid Apple account.
+name: Android release
+on:
+  push:
+    branches: [main]
+    paths: ['mobile/**', 'shared/**'] # shared/ is bundled into the app
+  workflow_dispatch:
+# A newer push cancels a run still going: the newest commit is what ships.
+concurrency:
+  group: release-android
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: mobile
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: 26
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - id: runtime
+        name: Compare this commit's runtime with the last Play build's
+        run: |
+          now=$(npx expo-updates runtimeversion:resolve --platform android | jq -r .runtimeVersion)
+          # The newest Play build that finished or is still on its way (a failed or cancelled one doesn't count).
+          built=$(npx -y eas-cli@latest build:list --platform android --build-profile play --limit 10 --json --non-interactive \
+            | jq -r '[.[] | select(.status | IN("FINISHED", "IN_PROGRESS", "IN_QUEUE", "NEW"))][0].runtime.version // ""')
+          echo "this commit: $now, last Play build: ${built:-none}"
+          echo "same=$([ "$now" = "$built" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
+      - if: steps.runtime.outputs.same == 'true'
+        name: Publish the JS as an over-the-air update
+        run: npx -y eas-cli@latest update --channel production --environment production --platform android --message "$(git log -1 --format=%s)" --non-interactive
+      - if: steps.runtime.outputs.same != 'true'
+        name: Native code changed, so build for Play
+        run: npx -y eas-cli@latest build --platform android --profile play --auto-submit --non-interactive --no-wait
