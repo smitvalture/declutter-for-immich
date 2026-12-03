@@ -587,3 +587,10 @@ test('a document-search hit that is really a receipt is not lost: it becomes an 
   assert.deepEqual(reasons(store), { inv: 'old_receipt' });
   assert.equal(store.isScannedFor('young', 'document'), false, 'not due yet: looked at again');
 });
+
+test('a screen recording is a screenshot card that says so', async () => {
+  const assets = [A('rp', { type: 'VIDEO', originalFileName: 'RPReplay_Final1.MP4', duration: 20000 })];
+  const { store } = await run(fakeImmich({ assets }), assets);
+  assert.deepEqual(reasons(store), { rp: 'screenshot' });
+  assert.equal(store.nextPending(1)[0].detail, 'Screen recording');
+});

@@ -194,3 +194,12 @@ test('receiptDue: OTP after a day, ticket a week after its date (30 days without
   assert.deepEqual(receiptDue(['Paid 250'], taken), { kind: 'receipt', due: day('2026-08-31') });
   assert.equal(receiptDue(['Hello'], taken), null);
 });
+
+test('screen recordings from iPhone, Samsung and Android count as screenshots', () => {
+  for (const f of ['RPReplay_Final1700000000.MP4', 'ScreenRecording_01-02-2026 10-00-00_1.MP4', 'Screen Recording 2026-01-02 at 10.00.00.mov',
+    'Screen_Recording_20260102.mp4', 'screen-20260102-100000.mp4']) {
+    assert.equal(isScreenshot(asset({ originalFileName: f, type: 'VIDEO' })), true, f);
+  }
+  assert.equal(isScreenshot(asset({ originalFileName: 'screensaver.jpg' })), false);
+  assert.equal(isScreenshot(asset({ originalFileName: 'IMG_screen.jpg' })), false);
+});

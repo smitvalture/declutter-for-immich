@@ -265,7 +265,7 @@ export async function runFlagging(o: FlagOptions): Promise<FlagResult> {
       if (want('social') && want('collage')) passScans.push({ assetId: a.id, pass: 'apps' });
     }
     if (src || collage || seen(a)) continue;
-    if (isScreenshot(a)) { if (want('screenshot')) suggest(a, 'screenshot', DETAIL.screenshot); }
+    if (isScreenshot(a)) { if (want('screenshot')) suggest(a, 'screenshot', a.type === 'VIDEO' ? DETAIL.screen_recording : DETAIL.screenshot); }
     else if (isWhatsApp(a)) { if (want('whatsapp')) suggest(a, 'whatsapp', DETAIL.whatsapp); }
     else if (isShortVideo(a) && stills.has(base(a))) { if (want('short_video')) suggest(a, 'short_video', DETAIL.motion); }
     else if (isShortVideo(a)) { if (want('short_video')) await perAsset(a, async () => { if (await faceless(a)) suggest(a, 'short_video', DETAIL.short_video); }); }

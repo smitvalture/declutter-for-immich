@@ -6,7 +6,7 @@ export const BLUR_MAX = 2.0; // sharp stats().sharpness below this = blurry (you
 export const DARK_MAX = 18; // mean brightness (0–255) below this = dark frame
 
 export function isScreenshot(a: Asset): boolean {
-  if (/^(screenshot|screen_recording)/i.test(a.originalFileName)) return true;
+  if (/^(screenshot|screen[ _]?recording|rpreplay|screen-\d{8}-)/i.test(a.originalFileName)) return true; // + iPhone, Samsung, Android recordings
   // PNG with no camera make AND phone-screen proportions (spec: screen-shaped dimensions).
   const w = a.width ?? 0, h = a.height ?? 0;
   const screenShaped = w > 0 && h > 0 && Math.max(w, h) / Math.min(w, h) >= 1.7;
