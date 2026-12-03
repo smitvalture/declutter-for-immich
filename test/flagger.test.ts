@@ -4,7 +4,7 @@ import { openStore } from '../server/db.ts';
 import { runFlagging, detailsOf, addNewPhotos } from '../server/flagger.ts';
 import { ImmichError, type Asset, type DuplicateGroup, type Immich } from '../server/immich.ts';
 
-type FakeAsset = Asset & { accident?: { kind: 'finger' | 'flat'; score: number } | null; inAlbum?: boolean; faces?: number; sharpness?: number; brightness?: number; ocr?: string[]; hash?: bigint; bestScore?: number };
+type FakeAsset = Asset & { accident?: { kind: 'flat'; score: number } | null; inAlbum?: boolean; faces?: number; sharpness?: number; brightness?: number; ocr?: string[]; hash?: bigint; bestScore?: number };
 const A = (id: string, o: Partial<FakeAsset> = {}): FakeAsset => ({
   id, type: 'IMAGE', originalFileName: `IMG_${id}.jpg`, isFavorite: false, isTrashed: false,
   exifInfo: { make: 'samsung', fileSizeInByte: 100 }, sharpness: 10, brightness: 120, ...o,
@@ -599,13 +599,13 @@ test('a screen recording is a screenshot card that says so', async () => {
 });
 
 test('accidental shots: smart-search hits confirmed by pixels; never faces, favourites, albums or screenshots', async () => {
-  const hit = { kind: 'finger' as const, score: 0.1 };
+  const hit = { kind: 'flat' as const, score: 0.1 };
   const acc = [A('fg', { accident: hit }), A('fl', { accident: { kind: 'flat', score: 0.3 } }), A('no', { accident: null }),
     A('face', { accident: hit, faces: 1 }), A('fav', { accident: hit, isFavorite: true }), A('alb', { accident: hit, inAlbum: true }),
     A('shot', { accident: hit, originalFileName: 'Screenshot_9.png' })];
   const { store } = await run(fakeImmich({ assets: acc, accidents: acc }), acc, { only: ['accidental'] });
   assert.deepEqual(reasons(store), { fg: 'accidental', fl: 'accidental' });
-  assert.deepEqual(store.nextPending(10).map((s) => s.detail).sort(), ['Finger over the lens', 'Nothing in the frame']);
+  assert.deepEqual(store.nextPending(10).map((s) => s.detail), ['Nothing in the frame', 'Nothing in the frame']);
 });
 
 test('screen recordings keep the album and face protection', async () => {

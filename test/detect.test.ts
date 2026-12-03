@@ -213,11 +213,11 @@ const withCorner = async (c: { r: number; g: number; b: number }) => {
   const patch = await sharp({ create: { width: 100, height: 100, channels: 3, background: c } }).png().toBuffer();
   return sharp(await png(checkerRaw())).composite([{ input: patch, left: 0, top: 0 }]).png().toBuffer();
 };
-test('accidentalKind: flat frame, finger in a corner, normal photo', async () => {
+test('accidentalKind: a flat frame only; a blurry skin-coloured corner is not enough (trial run)', async () => {
   const checker = await png(checkerRaw());
   const flat = await sharp({ create: { width: S, height: S, channels: 3, background: { r: 128, g: 120, b: 110 } } }).png().toBuffer();
   assert.equal((await accidentalKind(flat))?.kind, 'flat');
-  assert.equal((await accidentalKind(await withCorner({ r: 200, g: 120, b: 90 })))?.kind, 'finger');
+  assert.equal(await accidentalKind(await withCorner({ r: 200, g: 120, b: 90 })), null, 'the finger check flagged portraits and hands holding things');
   assert.equal(await accidentalKind(checker), null);
   assert.equal(await accidentalKind(await withCorner({ r: 60, g: 90, b: 200 })), null, 'a blurry corner that is not skin-coloured');
 });

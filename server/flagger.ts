@@ -22,7 +22,7 @@ export type FlagOptions = {
   bestOf?: (a: Asset) => Promise<number>; // burst winner score (face-aware sharpness)
   retryDelayMs?: number; // wait before retrying an asset after an Immich 5xx/timeout
   onProgress?: (p: ScanProgress) => void; // which step the scan is on, and how far through it
-  accidentalOf?: (a: Asset) => ReturnType<typeof accidentalKind>; // finger over the lens / nothing in the frame
+  accidentalOf?: (a: Asset) => ReturnType<typeof accidentalKind>; // nothing in the frame
   only?: Reason[]; // look for these categories only (Scan now's chooser); everything when absent
 };
 export type ScanProgress = { step: number; steps: number; label: string; done: number; total: number; labels?: string[] }; // labels: every step, for the checklist
@@ -82,20 +82,21 @@ const DOC_QUERIES = ['photo of a printed document, bill or form', 'handwritten n
 const DOC_HITS_PER_QUERY = 200;
 const TICKET_QUERIES = ['train ticket', 'boarding pass', 'parking ticket', 'bill receipt'];
 const TICKET_HITS_PER_QUERY = 200;
-const ACCIDENT_QUERIES = ['finger covering the camera lens', 'accidental photo of the floor', 'photo of the ceiling', 'inside of a pocket'];
+// Trial run: 'inside of a pocket' found only hands holding things and people (dark pocket shots are dark photos anyway).
+const ACCIDENT_QUERIES = ['finger covering the camera lens', 'accidental photo of the floor', 'photo of the ceiling'];
 const ACCIDENT_HITS_PER_QUERY = 200;
 export const BIG_VIDEO_MIN = 150 * 1024 * 1024;
 export const BURST_MAX_DIST = 10;
 const BURST_WINDOW_MS = 10_000;
 const RETRY_DELAY_MS = 5_000;
 const MAX_FAILS_IN_A_ROW = 20; // this many assets failing back to back means Immich is down: abort, write nothing
-const DETAIL: Record<Exclude<Reason, 'duplicate'> | 'motion' | 'otp' | 'ticket' | 'screen_recording' | 'accidental_finger' | 'accidental_flat', string> = {
+const DETAIL: Record<Exclude<Reason, 'duplicate'> | 'motion' | 'otp' | 'ticket' | 'screen_recording' | 'accidental_flat', string> = {
   screenshot: 'Screenshot', whatsapp: 'WhatsApp forward', meme: 'Greeting card / meme',
   blurry: 'Looks blurry', short_video: 'Very short video', motion: 'Motion part of a photo you have', dark_video: 'Dark video (pocket?)',
   burst: 'Burst', big_video: 'Big video', old_receipt: 'Old receipt', new: 'New',
   social: 'Saved from a social app', collage: 'Made by Google Photos', dark_photo: 'Dark photo (pocket?)', document: 'Photo of a document',
   otp: 'OTP', ticket: 'Old ticket', screen_recording: 'Screen recording',
-  accidental: 'Accidental shot', accidental_finger: 'Finger over the lens', accidental_flat: 'Nothing in the frame',
+  accidental: 'Accidental shot', accidental_flat: 'Nothing in the frame',
 };
 const KIND_DETAIL: Record<ReceiptKind, string> = { otp: DETAIL.otp, ticket: DETAIL.ticket, receipt: DETAIL.old_receipt };
 // Reasons whose cut-off learns from swipes: default, and which side of it gets flagged.
@@ -375,7 +376,7 @@ export async function runFlagging(o: FlagOptions): Promise<FlagResult> {
     }, 'dark_photo');
   }
 
-  // 9. Accidental shots: smart-search hits (finger over the lens, floor, ceiling, pocket) the pixels confirm.
+  // 9. Accidental shots: smart-search hits (finger over the lens, floor, ceiling) whose frame has nothing in it.
   const accidentHits = new Set<string>();
   for (const [qi, q] of (on(11) ? ACCIDENT_QUERIES : []).entries()) {
     report(11, qi, ACCIDENT_QUERIES.length);
