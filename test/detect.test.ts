@@ -70,7 +70,7 @@ test('Immich v3 durations are milliseconds', () => {
 });
 
 // ---- v2 project B ----
-import { dHash, hamming, exposureSeconds, slowOrUnknownShutter, centreSharpness, faceSharpness, isReceiptText, olderThanDays, burstGroups, lowDetail } from '../server/detect.ts';
+import { dHash, hamming, exposureSeconds, slowOrUnknownShutter, centreSharpness, faceSharpness, receiptKind as kindOf, olderThanDays, burstGroups, lowDetail } from '../server/detect.ts';
 
 async function scene(seed: number): Promise<Buffer> {
   // A few shapes whose layout depends on seed: different seeds → different pictures.
@@ -117,12 +117,12 @@ test('face sharpness measures the face box (scaled to the preview), else the cen
 });
 
 test('receipt text: payment/OTP words match, greetings do not', () => {
-  assert.equal(isReceiptText(['UPI transaction successful', '₹250 paid to Ramesh']), true);
-  assert.equal(isReceiptText(['Your OTP is 482913']), true);
-  assert.equal(isReceiptText(['Boarding Pass', 'PNR 4XK2']), true);
-  assert.equal(isReceiptText(['Happy Diwali!', 'Wishing you joy']), false);
-  assert.equal(isReceiptText(['Unpaid leave policy']), false); // "paid" must be a word
-  assert.equal(isReceiptText([]), false);
+  assert.equal(kindOf(['UPI transaction successful', '₹250 paid to Ramesh']), 'receipt');
+  assert.equal(kindOf(['Your OTP is 482913']), 'otp');
+  assert.equal(kindOf(['Boarding Pass', 'PNR 4XK2']), 'ticket');
+  assert.equal(kindOf(['Happy Diwali!', 'Wishing you joy']), null);
+  assert.equal(kindOf(['Unpaid leave policy']), null); // "paid" must be a word
+  assert.equal(kindOf([]), null);
 });
 
 test('older than N days', () => {
@@ -162,4 +162,35 @@ test('B11: one decode gives the same sharpness and brightness as the separate me
   const sharpness = await centreSharpness(img), brightness = (await imageMetrics(img)).brightness;
   assert.ok(Math.abs(one.sharpness - sharpness) < 1e-6, `${one.sharpness} vs ${sharpness}`);
   assert.ok(Math.abs(one.brightness - brightness) < 1e-6, `${one.brightness} vs ${brightness}`);
+});
+
+// ---- detection touch-ups: OTPs, tickets, receipts ----
+import { receiptKind, latestDate, receiptDue } from '../server/detect.ts';
+const day = (s: string) => new Date(`${s}T00:00:00Z`);
+test('receiptKind: first match wins, OTP before ticket before receipt', () => {
+  assert.equal(receiptKind(['Your OTP is 123456']), 'otp');
+  assert.equal(receiptKind(['Use verification code 4411']), 'otp');
+  assert.equal(receiptKind(['PNR 4512345678', 'Payment successful']), 'ticket');
+  assert.equal(receiptKind(['Booking confirmed']), 'ticket');
+  assert.equal(receiptKind(['UPI transaction successful']), 'receipt');
+  assert.equal(receiptKind(['Happy Diwali']), null);
+});
+test('latestDate reads day-month order and the formats on Indian tickets', () => {
+  assert.deepEqual(latestDate(['03/04/2026']), day('2026-04-03')); // 3 April, never 4 March
+  assert.deepEqual(latestDate(['12-03-26']), day('2026-03-12'));
+  assert.deepEqual(latestDate(['12 Mar 2026']), day('2026-03-12'));
+  assert.deepEqual(latestDate(['12 March 2026']), day('2026-03-12'));
+  assert.deepEqual(latestDate(['12-Mar-2026 22:05']), day('2026-03-12'));
+  assert.deepEqual(latestDate(['2026-03-12']), day('2026-03-12'));
+  assert.deepEqual(latestDate(['Booked 01/03/2026', 'Journey 15/03/2026']), day('2026-03-15'));
+  assert.equal(latestDate(['31/02/2026', 'call 98-76-543210']), null); // not a real date; not a date at all
+});
+test('receiptDue: OTP after a day, ticket a week after its date (30 days without one), receipt after 183 days', () => {
+  const taken = day('2026-03-01');
+  assert.deepEqual(receiptDue(['OTP 1234'], taken), { kind: 'otp', due: day('2026-03-02') });
+  assert.deepEqual(receiptDue(['PNR 123', 'Journey 15/03/2026'], taken), { kind: 'ticket', due: day('2026-03-22') });
+  assert.deepEqual(receiptDue(['Boarding pass'], taken), { kind: 'ticket', due: day('2026-03-31') });
+  assert.deepEqual(receiptDue(['Ticket', 'Valid till 31/12/2099'], taken), { kind: 'ticket', due: day('2026-03-31') }); // > 365 days after: ignored
+  assert.deepEqual(receiptDue(['Paid 250'], taken), { kind: 'receipt', due: day('2026-08-31') });
+  assert.equal(receiptDue(['Hello'], taken), null);
 });

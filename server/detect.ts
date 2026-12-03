@@ -113,8 +113,52 @@ export async function faceSharpness(buf: Buffer, faces: Face[]): Promise<number>
   return best || centreSharpness(buf);
 }
 
-const RECEIPT = /\b(otp|one time password|verification code|booking|pnr|ticket|boarding pass|invoice|receipt|order id|order no|payment|paid|upi|transaction|txn|paytm|gpay|google pay|phonepe|bhim)\b/i;
-export const isReceiptText = (lines: string[]) => lines.some((l) => RECEIPT.test(l));
+// Text-bearing junk by kind; the first kind any line matches wins.
+export type ReceiptKind = 'otp' | 'ticket' | 'receipt';
+const KINDS: [ReceiptKind, RegExp][] = [
+  ['otp', /\b(otp|one time password|verification code)\b/i],
+  ['ticket', /\b(ticket|boarding pass|pnr|booking)\b/i],
+  ['receipt', /\b(invoice|receipt|order id|order no|payment|paid|upi|transaction|txn|paytm|gpay|google pay|phonepe|bhim)\b/i],
+];
+export const receiptKind = (lines: string[]): ReceiptKind | null => KINDS.find(([, re]) => lines.some((l) => re.test(l)))?.[0] ?? null;
+
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+const utcDay = (y: number, m: number, d: number): Date | null => { // null unless it is a real day (31/02 is not)
+  const t = new Date(Date.UTC(y, m - 1, d));
+  return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? t : null;
+};
+/** Every date written in the text, read day-first (Indian order): 12/03/2026, 12-03-26, 12 Mar 2026, 12-Mar-2026, 2026-03-12. */
+function datesIn(lines: string[]): Date[] {
+  const out: (Date | null)[] = [];
+  for (const l of lines) {
+    for (const m of l.matchAll(/(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/g)) out.push(utcDay(+m[1], +m[2], +m[3]));
+    for (const m of l.matchAll(/(?<![\d-])(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?![\d-])/g)) {
+      out.push(utcDay(m[3].length === 2 ? 2000 + +m[3] : +m[3], +m[2], +m[1]));
+    }
+    for (const m of l.matchAll(/(?<!\d)(\d{1,2})[ .-]([a-z]{3,9})[ .,-]+(\d{4})(?!\d)/gi)) {
+      const name = m[2].toLowerCase(), mon = MONTHS.findIndex((f) => name === f || name === f.slice(0, 3));
+      if (mon >= 0) out.push(utcDay(+m[3], mon + 1, +m[1]));
+    }
+  }
+  return out.filter((d): d is Date => d !== null);
+}
+/** The latest date written in the text (UTC midnight), or null. */
+export function latestDate(lines: string[], notAfter?: Date): Date | null {
+  const ds = datesIn(lines).filter((d) => !notAfter || d <= notAfter);
+  return ds.length ? new Date(Math.max(...ds.map(Number))) : null;
+}
+
+export const OTP_DAYS = 1, TICKET_AFTER_DAYS = 7, TICKET_NO_DATE_DAYS = 30, RECEIPT_DAYS = 183;
+const plusDays = (d: Date, n: number) => new Date(d.getTime() + n * 86400_000);
+/** When an OTP, ticket or receipt has done its job: a ticket a week after the latest date on it (dates over a year past the photo are ignored). */
+export function receiptDue(lines: string[], takenAt: Date): { kind: ReceiptKind; due: Date } | null {
+  const kind = receiptKind(lines);
+  if (!kind) return null;
+  if (kind === 'otp') return { kind, due: plusDays(takenAt, OTP_DAYS) };
+  if (kind === 'receipt') return { kind, due: plusDays(takenAt, RECEIPT_DAYS) };
+  const trip = latestDate(lines, plusDays(takenAt, 365));
+  return { kind, due: trip ? plusDays(trip, TICKET_AFTER_DAYS) : plusDays(takenAt, TICKET_NO_DATE_DAYS) };
+}
 
 export function olderThanDays(a: Asset, days: number, now = new Date()): boolean {
   const t = a.localDateTime ? Date.parse(a.localDateTime) : NaN;
