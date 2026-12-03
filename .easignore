@@ -1,0 +1,25 @@
+# What EAS Build uploads (it archives the whole git repository): only the app and the shared code it imports.
+# Docs, notes, the server and the web app stay on this Mac (they mention the home server's address).
+/*
+!/mobile
+!/mobile/**
+!/shared
+!/shared/**
+!/.easignore
+/mobile/node_modules
+/mobile/ios
+/mobile/android
+/mobile/.expo
+# With an .easignore, EAS stops reading .gitignore: repeat mobile/.gitignore's exclusions (old exports, keys, local env).
+/mobile/dist
+/mobile/web-build
+/mobile/.kotlin
+*.jks
+*.p8
+*.p12
+*.key
+*.pem
+*.mobileprovision
+.env*.local
+*.tsbuildinfo
+.DS_Store

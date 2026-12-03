@@ -1,0 +1,146 @@
+import sharp from 'sharp';
+import type { Asset } from './immich.ts';
+
+// Initial thresholds; tuned on the real library in Task 7 (dry run).
+export const BLUR_MAX = 2.0; // sharp stats().sharpness below this = blurry (your swipes deleted ~90% of 0.5–2)
+export const DARK_MAX = 18; // mean brightness (0–255) below this = dark frame
+
+export function isScreenshot(a: Asset): boolean {
+  if (/^(screenshot|screen_recording)/i.test(a.originalFileName)) return true;
+  // PNG with no camera make AND phone-screen proportions (spec: screen-shaped dimensions).
+  const w = a.width ?? 0, h = a.height ?? 0;
+  const screenShaped = w > 0 && h > 0 && Math.max(w, h) / Math.min(w, h) >= 1.7;
+  return a.originalMimeType === 'image/png' && !a.exifInfo?.make && screenShaped;
+}
+
+/** Saved from a social app, by file name: Snapchat-123.jpg, FB_IMG_….jpg, Instagram's username_YYYYMMDD_N (no camera). */
+export function socialSource(a: Asset): 'Snapchat' | 'Instagram' | 'Facebook' | null {
+  const f = a.originalFileName;
+  if (/^snapchat-\d+\./i.test(f)) return 'Snapchat';
+  if (/^FB_IMG_\d+/i.test(f)) return 'Facebook';
+  if (!a.exifInfo?.make && /^(?!(IMG|VID|PXL|SCAN|DSC|PANO|MVIMG|GALAXYAVATAR|SCREENSHOT|WA)_)[a-z][a-z0-9.]*(_[a-z][a-z0-9.]*)*_\d{8}_\d{1,2}\.\w+$/i.test(f)) return 'Instagram';
+  return null;
+}
+
+/** Made by Google Photos from other photos: name-COLLAGE.jpg, -PHOTO_FRAME, -ANIMATION.gif. */
+export const isCollage = (a: Asset): boolean => /[-_](COLLAGE|PHOTO_FRAME|ANIMATION)\.\w+$/i.test(a.originalFileName);
+
+const DOC_MIN_WORDS = 20;
+/** A photo of a document: its text (Immich's OCR lines) has at least 20 real words. */
+export const isDocumentText = (lines: string[]): boolean =>
+  lines.join(' ').split(/\s+/).filter((w) => /\p{L}{2,}/u.test(w)).length >= DOC_MIN_WORDS;
+
+export function isWhatsApp(a: Asset): boolean {
+  return /-WA\d+/i.test(a.originalFileName); // not every .gif: Google Photos' -ANIMATION.gif files are family clips
+}
+
+// Immich v3 sends milliseconds (number), null for photos; older versions sent "HH:MM:SS.mmm".
+export function durationSeconds(d?: number | string | null): number {
+  if (typeof d === 'number') return d / 1000;
+  const [h = 0, m = 0, s = 0] = (d ?? '').split(':').map(Number);
+  return h * 3600 + m * 60 + s;
+}
+
+export function isShortVideo(a: Asset, maxSeconds = 3): boolean {
+  const secs = durationSeconds(a.duration);
+  return a.type === 'VIDEO' && secs > 0 && secs < maxSeconds; // 0 means unknown (metadata failed), not short
+}
+
+export async function imageMetrics(buf: Buffer): Promise<{ sharpness: number; brightness: number }> {
+  const st = await sharp(buf).stats();
+  const means = st.channels.slice(0, 3).map((c) => c.mean);
+  return { sharpness: st.sharpness, brightness: means.reduce((x, y) => x + y, 0) / means.length };
+}
+
+// ---- v2 project B ----
+import type { Face } from './immich.ts';
+
+/** 64-bit difference hash: tiny greyscale thumbnail, each pixel compared with its right neighbour. */
+export async function dHash(buf: Buffer): Promise<bigint> {
+  const px = await sharp(buf).greyscale().resize(9, 8, { fit: 'fill' }).raw().toBuffer();
+  let h = 0n;
+  for (let r = 0; r < 8; r++) for (let c = 0; c < 8; c++) h = (h << 1n) | (px[r * 9 + c] > px[r * 9 + c + 1] ? 1n : 0n);
+  return h;
+}
+export function hamming(a: bigint, b: bigint): number {
+  let x = a ^ b, n = 0;
+  while (x) { n += Number(x & 1n); x >>= 1n; }
+  return n;
+}
+
+/** "1/30" → 0.0333, "0.5" → 0.5; null when unknown or unparseable. */
+export function exposureSeconds(e: string | null | undefined): number | null {
+  if (!e) return null;
+  const m = e.trim().match(/^(\d+(?:\.\d+)?)(?:\/(\d+(?:\.\d+)?))?$/);
+  if (!m) return null;
+  return m[2] ? Number(m[1]) / Number(m[2]) : Number(m[1]);
+}
+/** Blur is only plausible with a slow shutter (≥ 1/60 s) or when the shutter speed is unknown. */
+export function slowOrUnknownShutter(a: Asset): boolean {
+  const s = exposureSeconds(a.exifInfo?.exposureTime);
+  return s === null || s >= 1 / 60 - 1e-9;
+}
+
+async function regionSharpness(buf: Buffer, left: number, top: number, width: number, height: number): Promise<number> {
+  return (await sharp(buf).extract({ left, top, width: Math.max(8, width), height: Math.max(8, height) }).stats()).sharpness;
+}
+/** Sharpness of the middle 50% of the picture (the subject), ignoring busy edges. */
+export async function centreSharpness(buf: Buffer): Promise<number> {
+  const { width = 0, height = 0 } = await sharp(buf).metadata();
+  return regionSharpness(buf, Math.floor(width / 4), Math.floor(height / 4), Math.floor(width / 2), Math.floor(height / 2));
+}
+/** Centre sharpness and brightness from a single decode of the preview (the blur/dark pass measures every photo). */
+export async function previewMetrics(buf: Buffer): Promise<{ sharpness: number; brightness: number }> {
+  const { data, info } = await sharp(buf).raw().toBuffer({ resolveWithObject: true });
+  const raw = { raw: { width: info.width, height: info.height, channels: info.channels } } as const;
+  const st = await sharp(data, raw).stats();
+  const brightness = st.channels.slice(0, 3).map((c) => c.mean).reduce((x, y) => x + y, 0) / Math.min(3, st.channels.length);
+  const w = info.width, h = info.height;
+  const centre = await sharp(data, raw).extract({ left: Math.floor(w / 4), top: Math.floor(h / 4), width: Math.max(8, Math.floor(w / 2)), height: Math.max(8, Math.floor(h / 2)) }).stats();
+  return { sharpness: centre.sharpness, brightness };
+}
+/** Sharpest detected face (boxes scaled from the original size to this image); centre when no faces. */
+export async function faceSharpness(buf: Buffer, faces: Face[]): Promise<number> {
+  if (!faces.length) return centreSharpness(buf);
+  const { width = 0, height = 0 } = await sharp(buf).metadata();
+  let best = 0;
+  for (const f of faces) {
+    const sx = width / f.w, sy = height / f.h;
+    const left = Math.max(0, Math.floor(f.x1 * sx)), top = Math.max(0, Math.floor(f.y1 * sy));
+    const w = Math.min(width - left, Math.ceil((f.x2 - f.x1) * sx)), h = Math.min(height - top, Math.ceil((f.y2 - f.y1) * sy));
+    if (w >= 8 && h >= 8) best = Math.max(best, await regionSharpness(buf, left, top, w, h));
+  }
+  return best || centreSharpness(buf);
+}
+
+const RECEIPT = /\b(otp|one time password|verification code|booking|pnr|ticket|boarding pass|invoice|receipt|order id|order no|payment|paid|upi|transaction|txn|paytm|gpay|google pay|phonepe|bhim)\b/i;
+export const isReceiptText = (lines: string[]) => lines.some((l) => RECEIPT.test(l));
+
+export function olderThanDays(a: Asset, days: number, now = new Date()): boolean {
+  const t = a.localDateTime ? Date.parse(a.localDateTime) : NaN;
+  return Number.isFinite(t) && now.getTime() - t > days * 86400_000;
+}
+
+/** A flat frame (sky, wall, dark pocket shot): its fingerprint is nearly all 0s or all 1s, so anything matches it. */
+export function lowDetail(hash: bigint): boolean {
+  let bits = 0;
+  for (let h = hash; h; h >>= 1n) bits += Number(h & 1n);
+  return bits <= 4 || bits >= 60;
+}
+
+/**
+ * Bursts: photos sorted by time; each joins the group while it is ≤ windowMs after the previous shot
+ * and looks like the group's FIRST shot (comparing with the previous one lets a slow pan drift on forever).
+ */
+export function burstGroups(items: { id: string; t: number; hash: bigint }[], windowMs = 10_000, maxDist = 10): string[][] {
+  const sorted = [...items].sort((a, b) => a.t - b.t);
+  const groups: string[][] = [];
+  let cur: typeof sorted = [];
+  for (const it of sorted) {
+    const prev = cur[cur.length - 1];
+    if (prev && it.t - prev.t <= windowMs && hamming(cur[0].hash, it.hash) <= maxDist) cur.push(it);
+    else { if (cur.length >= 2) groups.push(cur.map((x) => x.id)); cur = [it]; }
+  }
+  if (cur.length >= 2) groups.push(cur.map((x) => x.id));
+  return groups;
+}

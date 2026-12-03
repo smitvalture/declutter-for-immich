@@ -1,0 +1,31 @@
+{
+  "name": "declutter",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "test": "node --test 'test/*.test.ts'",
+    "start": "node server/main.ts",
+    "typecheck": "tsc -p .",
+    "build": "vite build --config web/vite.config.ts",
+    "dev": "vite --config web/vite.config.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.0",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.8"
+  },
+  "dependencies": {
+    "@use-gesture/react": "^10.3.1",
+    "hls.js": "^1.7.4",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "sharp": "^0.35.5",
+    "web-push": "^4.0.0"
+  }
+}

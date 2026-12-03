@@ -1,0 +1,10 @@
+node_modules
+dist
+*.db
+.superpowers
+
+# Google Play upload key for eas submit (never commit)
+mobile/play-service-account.json
+
+# Native build output of local Expo modules
+mobile/modules/*/android/build/

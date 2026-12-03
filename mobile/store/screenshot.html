@@ -1,0 +1,21 @@
+<!doctype html>
+<!-- Frames one raw phone screenshot as a 1080×1920 (9:16) store screenshot with a caption.
+     Rendered by screenshots.sh as screenshot.html#<image file>|<caption>. 1080×1920 fits Play's phone, 7-inch and
+     10-inch tablet slots (9:16, every side 1080–3840 px), so one set covers all three. -->
+<meta charset="utf-8">
+<style>
+  * { margin: 0; box-sizing: border-box; }
+  body { width: 1080px; height: 1920px; overflow: hidden; font-family: -apple-system, "SF Pro Display", "Helvetica Neue", sans-serif;
+    background: linear-gradient(165deg, #eaf5ee 0%, #cfe6d7 100%); display: flex; flex-direction: column; align-items: center; }
+  h1 { margin-top: 130px; width: 860px; text-align: center; font-size: 72px; line-height: 1.12; font-weight: 700;
+    letter-spacing: -0.02em; color: #14281c; }
+  .phone { margin-top: 90px; padding: 16px; border-radius: 76px; background: #0d0f0e; box-shadow: 0 40px 90px rgba(20, 60, 35, .28); }
+  img { display: block; height: 1380px; border-radius: 60px; }
+</style>
+<h1 id="caption"></h1>
+<div class="phone"><img id="shot" alt=""></div>
+<script>
+  const [file, caption] = decodeURIComponent(location.hash.slice(1)).split('|');
+  document.getElementById('shot').src = file;
+  document.getElementById('caption').textContent = caption;
+</script>

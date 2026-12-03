@@ -1,0 +1,125 @@
+{
+  "expo": {
+    "name": "Declutter",
+    "slug": "declutter",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "icon": "./assets/images/icon.png",
+    "scheme": "declutter",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#121314",
+    "ios": {
+      "bundleIdentifier": "com.smitvalture.declutter",
+      "supportsTablet": false,
+      "icon": {
+        "light": "./assets/images/icon.png",
+        "dark": "./assets/images/icon-dark.png",
+        "tinted": "./assets/images/icon-tinted.png"
+      },
+      "infoPlist": {
+        "ITSAppUsesNonExemptEncryption": false
+      }
+    },
+    "android": {
+      "package": "com.smitvalture.declutter",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/adaptive-icon.png",
+        "monochromeImage": "./assets/images/adaptive-icon-mono.png",
+        "backgroundColor": "#dcefe3",
+        "backgroundImage": "./assets/images/adaptive-icon-bg.png"
+      },
+      "predictiveBackGestureEnabled": true
+    },
+    "plugins": [
+      "expo-router",
+      "expo-secure-store",
+      "expo-dev-client",
+      [
+        "expo-splash-screen",
+        {
+          "ios": {
+            "image": "./assets/images/splash-ios.png",
+            "resizeMode": "cover",
+            "enableFullScreenImage_legacy": true,
+            "backgroundColor": "#0b0c0e"
+          },
+          "android": {
+            "image": "./assets/images/splash-android.png",
+            "imageWidth": 200,
+            "backgroundColor": "#111412"
+          }
+        }
+      ],
+      "expo-video",
+      "expo-sqlite",
+      "expo-background-task",
+      [
+        "expo-widgets",
+        {
+          "enableAndroid": true,
+          "widgets": [
+            {
+              "name": "Waiting",
+              "displayName": "Declutter",
+              "description": "Photos waiting for review, and the space you've freed",
+              "ios": {
+                "supportedFamilies": [
+                  "systemSmall",
+                  "accessoryCircular",
+                  "accessoryRectangular",
+                  "accessoryInline"
+                ],
+                "initialLayout": "./src/widgets/waiting.tsx"
+              },
+              "android": {
+                "targetCellWidth": 2,
+                "targetCellHeight": 2,
+                "initialLayout": "./src/widgets/waiting.android.tsx"
+              }
+            },
+            {
+              "name": "QuickReview",
+              "displayName": "Quick review",
+              "description": "Keep or delete suggestions from the home screen",
+              "ios": {
+                "supportedFamilies": [
+                  "systemMedium",
+                  "systemLarge"
+                ],
+                "initialLayout": "./src/widgets/quick-review.tsx"
+              },
+              "android": {
+                "targetCellWidth": 4,
+                "targetCellHeight": 2,
+                "initialLayout": "./src/widgets/quick-review.android.tsx"
+              }
+            }
+          ]
+        }
+      ]
+    ],
+    "experiments": {
+      "typedRoutes": true,
+      "reactCompiler": true
+    },
+    "extra": {
+      "router": {
+        "asyncRoutes": {
+          "web": true
+        }
+      },
+      "eas": {
+        "projectId": "76d12528-383f-45d0-a347-b2cd0f73e04b"
+      }
+    },
+    "owner": "smit_valture",
+    "runtimeVersion": {
+      "policy": "fingerprint"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/76d12528-383f-45d0-a347-b2cd0f73e04b",
+      "checkAutomatically": "ON_LOAD",
+      "fallbackToCacheTimeout": 0
+    }
+  }
+}
