@@ -18,7 +18,7 @@ test('the scan chooser: every group names the categories it scans; all ticked me
   assert.ok(SCAN_GROUPS.every((g) => g.label && g.reasons.length));
   const all = SCAN_GROUPS.map((g) => g.key);
   assert.equal(onlyFor(all), undefined, 'everything ticked: the normal full scan');
-  assert.deepEqual(onlyFor(['saves', 'dark']), ['social', 'blurry', 'dark_photo', 'dark_video']);
+  assert.deepEqual(onlyFor(['saves', 'dark']), ['social', 'blurry', 'dark_photo', 'dark_video', 'accidental']);
 });
 
 test('a scan history row: when, which scan, what it covered, how long, and the outcome', () => {

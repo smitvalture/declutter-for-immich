@@ -4,13 +4,13 @@ import { openStore } from '../server/db.ts';
 import { runFlagging, detailsOf, addNewPhotos } from '../server/flagger.ts';
 import { ImmichError, type Asset, type DuplicateGroup, type Immich } from '../server/immich.ts';
 
-type FakeAsset = Asset & { inAlbum?: boolean; faces?: number; sharpness?: number; brightness?: number; ocr?: string[]; hash?: bigint; bestScore?: number };
+type FakeAsset = Asset & { accident?: { kind: 'finger' | 'flat'; score: number } | null; inAlbum?: boolean; faces?: number; sharpness?: number; brightness?: number; ocr?: string[]; hash?: bigint; bestScore?: number };
 const A = (id: string, o: Partial<FakeAsset> = {}): FakeAsset => ({
   id, type: 'IMAGE', originalFileName: `IMG_${id}.jpg`, isFavorite: false, isTrashed: false,
   exifInfo: { make: 'samsung', fileSizeInByte: 100 }, sharpness: 10, brightness: 120, ...o,
 });
 
-function fakeImmich({ assets = [] as FakeAsset[], dups = [] as DuplicateGroup[], memes = [] as FakeAsset[], docs = [] as FakeAsset[], tickets = [] as FakeAsset[], busy = false, failOn = '' }) {
+function fakeImmich({ assets = [] as FakeAsset[], dups = [] as DuplicateGroup[], memes = [] as FakeAsset[], docs = [] as FakeAsset[], tickets = [] as FakeAsset[], accidents = [] as FakeAsset[], busy = false, failOn = '' }) {
   const fail = (what: string) => { if (failOn === what) throw new ImmichError(502, what); };
   const im = {
     queuesBusy: async () => busy,
@@ -19,8 +19,8 @@ function fakeImmich({ assets = [] as FakeAsset[], dups = [] as DuplicateGroup[],
       fail('search');
       yield* assets.filter((a) => !a.isFavorite && (!body.isNotInAlbum || !a.inAlbum));
     },
-    smartSearch: async (q: string) => { fail('smart'); return /document|notes/.test(q) ? docs : /ticket|boarding|receipt/.test(q) ? tickets : memes; },
-    faceCount: async (id: string) => assets.concat(memes, docs, tickets).find((a) => a.id === id)?.faces ?? 0,
+    smartSearch: async (q: string) => { fail('smart'); return /document|notes/.test(q) ? docs : /ticket|boarding|receipt/.test(q) ? tickets : /finger|floor|ceiling|pocket/.test(q) ? accidents : memes; },
+    faceCount: async (id: string) => assets.concat(memes, docs, tickets, accidents).find((a) => a.id === id)?.faces ?? 0,
     ocrText: async (id: string) => { fail('ocr'); return assets.concat(docs, tickets).find((a) => a.id === id)?.ocr ?? []; },
   };
   return im as unknown as Immich;
@@ -33,7 +33,8 @@ const run = (immich: Immich, assets: FakeAsset[], o: Partial<Parameters<typeof r
   const store = o.store ?? openStore(':memory:');
   return runFlagging({ store, immich, cap: 30, today: '2026-11-24', now: new Date('2026-11-24T00:00:00Z'), measure: measure(assets),
     hashOf: async (a) => assets.find((x) => x.id === a.id)?.hash ?? BigInt('0x' + a.id.padEnd(16, 'f').slice(0, 16).replace(/[^0-9a-f]/g, 'f')),
-    bestOf: async (a) => assets.find((x) => x.id === a.id)?.bestScore ?? 1, ...o }).then((r) => ({ r, store }));
+    bestOf: async (a) => assets.find((x) => x.id === a.id)?.bestScore ?? 1,
+    accidentalOf: async (a) => assets.find((x) => x.id === a.id)?.accident ?? null, ...o }).then((r) => ({ r, store }));
 };
 const reasons = (store: ReturnType<typeof openStore>) =>
   Object.fromEntries(store.nextPending(1000).map((s) => [s.assetId, s.reason]));
@@ -593,4 +594,14 @@ test('a screen recording is a screenshot card that says so', async () => {
   const { store } = await run(fakeImmich({ assets }), assets);
   assert.deepEqual(reasons(store), { rp: 'screenshot' });
   assert.equal(store.nextPending(1)[0].detail, 'Screen recording');
+});
+
+test('accidental shots: smart-search hits confirmed by pixels; never faces, favourites, albums or screenshots', async () => {
+  const hit = { kind: 'finger' as const, score: 0.1 };
+  const acc = [A('fg', { accident: hit }), A('fl', { accident: { kind: 'flat', score: 0.3 } }), A('no', { accident: null }),
+    A('face', { accident: hit, faces: 1 }), A('fav', { accident: hit, isFavorite: true }), A('alb', { accident: hit, inAlbum: true }),
+    A('shot', { accident: hit, originalFileName: 'Screenshot_9.png' })];
+  const { store } = await run(fakeImmich({ assets: acc, accidents: acc }), acc, { only: ['accidental'] });
+  assert.deepEqual(reasons(store), { fg: 'accidental', fl: 'accidental' });
+  assert.deepEqual(store.nextPending(10).map((s) => s.detail).sort(), ['Finger over the lens', 'Nothing in the frame']);
 });

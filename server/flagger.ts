@@ -1,7 +1,7 @@
 import type { NewSuggestion, Pass, Reason, Store } from './db.ts';
 import { ImmichError, type Asset, type Immich } from './immich.ts';
 import {
-  BLUR_MAX, DARK_MAX, burstGroups, dHash, previewMetrics, faceSharpness, hamming, isScreenshot, receiptDue, receiptKind, OTP_DAYS, type ReceiptKind,
+  BLUR_MAX, DARK_MAX, burstGroups, dHash, previewMetrics, faceSharpness, hamming, isScreenshot, accidentalKind, receiptDue, receiptKind, OTP_DAYS, type ReceiptKind,
   isShortVideo, isWhatsApp, lowDetail, olderThanDays, slowOrUnknownShutter, socialSource, isCollage, isDocumentText,
 } from './detect.ts';
 import { learnedThreshold } from './learn.ts';
@@ -22,6 +22,7 @@ export type FlagOptions = {
   bestOf?: (a: Asset) => Promise<number>; // burst winner score (face-aware sharpness)
   retryDelayMs?: number; // wait before retrying an asset after an Immich 5xx/timeout
   onProgress?: (p: ScanProgress) => void; // which step the scan is on, and how far through it
+  accidentalOf?: (a: Asset) => ReturnType<typeof accidentalKind>; // finger over the lens / nothing in the frame
   only?: Reason[]; // look for these categories only (Scan now's chooser); everything when absent
 };
 export type ScanProgress = { step: number; steps: number; label: string; done: number; total: number; labels?: string[] }; // labels: every step, for the checklist
@@ -30,12 +31,12 @@ const STEP_REASONS: Record<string, Reason[] | null> = {
   'Duplicates': ['duplicate'], 'Reading your library': null, 'Old receipts': ['old_receipt'],
   'Screenshots, app saves, collages and short videos': ['screenshot', 'whatsapp', 'social', 'collage', 'short_video'],
   'Big videos': ['big_video'], 'Bursts': ['burst'], 'Sharpest shot of each burst': ['burst'], 'Greeting cards and memes': ['meme'],
-  'Documents and notes': ['document'], 'Dark photos': ['dark_photo'], 'Blurry photos and dark videos': ['blurry', 'dark_video'], 'Saving': null,
+  'Documents and notes': ['document'], 'Dark photos': ['dark_photo'], 'Accidental shots': ['accidental'], 'Blurry photos and dark videos': ['blurry', 'dark_video'], 'Saving': null,
 };
 /** Every category a scan can look for. */
 export const SCANNABLE = new Set(Object.values(STEP_REASONS).flatMap((r) => r ?? []));
 const STEPS = ['Duplicates', 'Reading your library', 'Old receipts', 'Screenshots, app saves, collages and short videos', 'Big videos',
-  'Bursts', 'Sharpest shot of each burst', 'Greeting cards and memes', 'Documents and notes', 'Dark photos', 'Blurry photos and dark videos', 'Saving'];
+  'Bursts', 'Sharpest shot of each burst', 'Greeting cards and memes', 'Documents and notes', 'Dark photos', 'Accidental shots', 'Blurry photos and dark videos', 'Saving'];
 export type FlagResult = { skippedBusy: boolean; candidates: NewSuggestion[]; added: number; found: number; byReason: Record<string, number> }; // found: before the daily cap; byReason: what was added
 
 /** Card labels: "samsung SM-S938B", "Pune, India" (null when unknown). */
@@ -81,17 +82,20 @@ const DOC_QUERIES = ['photo of a printed document, bill or form', 'handwritten n
 const DOC_HITS_PER_QUERY = 200;
 const TICKET_QUERIES = ['train ticket', 'boarding pass', 'parking ticket', 'bill receipt'];
 const TICKET_HITS_PER_QUERY = 200;
+const ACCIDENT_QUERIES = ['finger covering the camera lens', 'accidental photo of the floor', 'photo of the ceiling', 'inside of a pocket'];
+const ACCIDENT_HITS_PER_QUERY = 200;
 export const BIG_VIDEO_MIN = 150 * 1024 * 1024;
 export const BURST_MAX_DIST = 10;
 const BURST_WINDOW_MS = 10_000;
 const RETRY_DELAY_MS = 5_000;
 const MAX_FAILS_IN_A_ROW = 20; // this many assets failing back to back means Immich is down: abort, write nothing
-const DETAIL: Record<Exclude<Reason, 'duplicate'> | 'motion' | 'otp' | 'ticket' | 'screen_recording', string> = {
+const DETAIL: Record<Exclude<Reason, 'duplicate'> | 'motion' | 'otp' | 'ticket' | 'screen_recording' | 'accidental_finger' | 'accidental_flat', string> = {
   screenshot: 'Screenshot', whatsapp: 'WhatsApp forward', meme: 'Greeting card / meme',
   blurry: 'Looks blurry', short_video: 'Very short video', motion: 'Motion part of a photo you have', dark_video: 'Dark video (pocket?)',
   burst: 'Burst', big_video: 'Big video', old_receipt: 'Old receipt', new: 'New',
   social: 'Saved from a social app', collage: 'Made by Google Photos', dark_photo: 'Dark photo (pocket?)', document: 'Photo of a document',
   otp: 'OTP', ticket: 'Old ticket', screen_recording: 'Screen recording',
+  accidental: 'Accidental shot', accidental_finger: 'Finger over the lens', accidental_flat: 'Nothing in the frame',
 };
 const KIND_DETAIL: Record<ReceiptKind, string> = { otp: DETAIL.otp, ticket: DETAIL.ticket, receipt: DETAIL.old_receipt };
 // Reasons whose cut-off learns from swipes: default, and which side of it gets flagged.
@@ -126,6 +130,7 @@ export async function runFlagging(o: FlagOptions): Promise<FlagResult> {
   const preview = async (a: Asset) => Buffer.from(await (await immich.media(a.id, 'preview')).arrayBuffer());
   const measure = o.measure ?? (async (a: Asset) => previewMetrics(await preview(a))); // one decode (B11)
   const hashFresh = o.hashOf ?? (async (a: Asset) => dHash(Buffer.from(await (await immich.media(a.id, 'thumb')).arrayBuffer())));
+  const accidentalOf = o.accidentalOf ?? (async (a: Asset) => accidentalKind(await preview(a)));
   const bestFresh = o.bestOf ?? (async (a: Asset) => faceSharpness(await preview(a), await immich.faces(a.id)));
   // Burst shots left over by the daily cap come back every scan: reuse their scores (saved even on a dry run).
   // ponytail: an edited photo keeps its old score until a rescore.
@@ -255,7 +260,7 @@ export async function runFlagging(o: FlagOptions): Promise<FlagResult> {
   const stills = new Set(all.filter((a) => a.type === 'IMAGE').map(base));
   const leftover = new Set<string>();
   // (also when only blurry/dark was chosen: it decides which photos are left for that check)
-  for (const [i, a] of (on(4) || on(11) ? all : []).entries()) {
+  for (const [i, a] of (on(4) || on(12) ? all : []).entries()) {
     report(4, i, all.length);
     // App saves and collages came later than the other rules: checked once for every photo, even ones scanned before.
     const src = socialSource(a), collage = isCollage(a);
@@ -360,9 +365,24 @@ export async function runFlagging(o: FlagOptions): Promise<FlagResult> {
     }, 'dark_photo');
   }
 
-  // 9. Dark videos and blurry photos (centre sharpness, slow or unknown shutter), outside albums.
-  for (const [i, a] of (on(11) ? all : []).entries()) {
-    report(11, i, all.length);
+  // 9. Accidental shots: smart-search hits (finger over the lens, floor, ceiling, pocket) the pixels confirm.
+  const accidentHits = new Set<string>();
+  for (const [qi, q] of (on(11) ? ACCIDENT_QUERIES : []).entries()) {
+    report(11, qi, ACCIDENT_QUERIES.length);
+    for (const a of await immich.smartSearch(q, ACCIDENT_HITS_PER_QUERY)) {
+      if (accidentHits.has(a.id) || a.type !== 'IMAGE' || !notInAlbum.has(a.id) || unusable(a) || store.isScannedFor(a.id, 'accidental') || isScreenshot(a)) continue;
+      accidentHits.add(a.id);
+      await perAsset(a, async () => {
+        if (!(await faceless(a))) return;
+        const hit = await accidentalOf(a);
+        if (hit) suggest(a, 'accidental', DETAIL[`accidental_${hit.kind}`], { score: hit.score });
+      }, 'accidental');
+    }
+  }
+
+  // 10. Dark videos and blurry photos (centre sharpness, slow or unknown shutter), outside albums.
+  for (const [i, a] of (on(12) ? all : []).entries()) {
+    report(12, i, all.length);
     if (!leftover.has(a.id) || !notInAlbum.has(a.id) || seen(a) || skipped.has(a.id)) continue; // skipped: Immich failed on it this run
     leftover.delete(a.id);
     await perAsset(a, async () => {

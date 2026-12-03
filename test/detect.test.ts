@@ -203,3 +203,21 @@ test('screen recordings from iPhone, Samsung and Android count as screenshots', 
   assert.equal(isScreenshot(asset({ originalFileName: 'screensaver.jpg' })), false);
   assert.equal(isScreenshot(asset({ originalFileName: 'IMG_screen.jpg' })), false);
 });
+
+// ---- accidental shots ----
+import { accidentalKind } from '../server/detect.ts';
+const S = 300;
+const checkerRaw = () => { const b = Buffer.alloc(S * S * 3); for (let y = 0; y < S; y++) for (let x = 0; x < S; x++) b.fill(((x / 10 | 0) + (y / 10 | 0)) % 2 ? 255 : 0, (y * S + x) * 3, (y * S + x) * 3 + 3); return b; };
+const png = (raw: Buffer) => sharp(raw, { raw: { width: S, height: S, channels: 3 } }).png().toBuffer();
+const withCorner = async (c: { r: number; g: number; b: number }) => {
+  const patch = await sharp({ create: { width: 100, height: 100, channels: 3, background: c } }).png().toBuffer();
+  return sharp(await png(checkerRaw())).composite([{ input: patch, left: 0, top: 0 }]).png().toBuffer();
+};
+test('accidentalKind: flat frame, finger in a corner, normal photo', async () => {
+  const checker = await png(checkerRaw());
+  const flat = await sharp({ create: { width: S, height: S, channels: 3, background: { r: 128, g: 120, b: 110 } } }).png().toBuffer();
+  assert.equal((await accidentalKind(flat))?.kind, 'flat');
+  assert.equal((await accidentalKind(await withCorner({ r: 200, g: 120, b: 90 })))?.kind, 'finger');
+  assert.equal(await accidentalKind(checker), null);
+  assert.equal(await accidentalKind(await withCorner({ r: 60, g: 90, b: 200 })), null, 'a blurry corner that is not skin-coloured');
+});

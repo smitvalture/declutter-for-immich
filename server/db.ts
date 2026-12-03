@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 
 export type Reason = 'duplicate' | 'screenshot' | 'whatsapp' | 'meme' | 'blurry' | 'short_video' | 'dark_video'
-  | 'burst' | 'big_video' | 'old_receipt' | 'new' | 'social' | 'collage' | 'dark_photo' | 'document';
-export type Pass = 'burst' | 'big_video' | 'old_receipt' | 'apps' | 'dark_photo' | 'document'; // apps: app saves + collages
+  | 'burst' | 'big_video' | 'old_receipt' | 'new' | 'social' | 'collage' | 'dark_photo' | 'document' | 'accidental';
+export type Pass = 'burst' | 'big_video' | 'old_receipt' | 'apps' | 'dark_photo' | 'document' | 'accidental'; // apps: app saves + collages
 export type Status = 'pending' | 'deleted' | 'kept' | 'gone' | 'later' | 'purged'; // purged: deleted, then emptied from the bin
 export type Action = 'delete' | 'keep' | 'later';
 const LATER_MS = 72 * 3600_000; // "decide later" hides a card for 3 days

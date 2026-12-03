@@ -188,3 +188,27 @@ export function burstGroups(items: { id: string; t: number; hash: bigint }[], wi
   if (cur.length >= 2) groups.push(cur.map((x) => x.id));
   return groups;
 }
+
+// ---- accidental shots (finger over the lens; floor, ceiling or pocket) ----
+// Placeholders until the trial run on the real library.
+export const FLAT_MAX = 1.0; // whole-frame sharpness below this: nothing in the picture
+export const FINGER_RATIO = 0.2; // a corner this much blurrier than the centre, and skin-coloured: a finger
+const skin = ([r, g, b]: number[]) => r > g && g > b && r - b > 40 && r > 80;
+/** A finger in a corner or a frame with nothing in it, with the number that decided it; null for a real photo. */
+export async function accidentalKind(buf: Buffer): Promise<{ kind: 'finger' | 'flat'; score: number } | null> {
+  const { data, info } = await sharp(buf).raw().toBuffer({ resolveWithObject: true });
+  const raw = { raw: { width: info.width, height: info.height, channels: info.channels } } as const;
+  const whole = await sharp(data, raw).stats();
+  if (whole.sharpness < FLAT_MAX) return { kind: 'flat', score: whole.sharpness };
+  const w = Math.max(8, Math.floor(info.width / 3)), h = Math.max(8, Math.floor(info.height / 3));
+  const region = async (left: number, top: number) => { // crop to a buffer first: stats() ignores extract()
+    const r = await sharp(data, raw).extract({ left, top, width: w, height: h }).raw().toBuffer({ resolveWithObject: true });
+    return sharp(r.data, { raw: { width: r.info.width, height: r.info.height, channels: r.info.channels } }).stats();
+  };
+  const centre = (await region(w, h)).sharpness;
+  for (const [left, top] of [[0, 0], [info.width - w, 0], [0, info.height - h], [info.width - w, info.height - h]]) {
+    const c = await region(left, top);
+    if (c.sharpness < centre * FINGER_RATIO && skin(c.channels.slice(0, 3).map((x) => x.mean))) return { kind: 'finger', score: c.sharpness / centre };
+  }
+  return null;
+}

@@ -23,6 +23,7 @@ const label: Record<string, (c: NewSuggestion) => string> = {
   burst: (c) => `${c.best ? 'SHARPEST · ' : ''}${c.inAlbum ? 'in album · ' : ''}distance ${c.score}`,
   big_video: (c) => fmtBytes(c.sizeBytes),
   dark_video: (c) => `brightness ${c.score.toFixed(1)}`,
+  accidental: (c) => `${c.detail} · ${c.score.toFixed(2)}`,
 };
 
 async function main() {

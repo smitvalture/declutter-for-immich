@@ -13,7 +13,7 @@ export const SCAN_GROUPS = [
   { key: 'bursts', label: 'Bursts', reasons: ['burst'] },
   { key: 'memes', label: 'Greeting cards and memes', reasons: ['meme'] },
   { key: 'docs', label: 'Documents and notes', reasons: ['document'] },
-  { key: 'dark', label: 'Blurry and dark photos, dark videos', reasons: ['blurry', 'dark_photo', 'dark_video'] },
+  { key: 'dark', label: 'Blurry, dark and accidental shots, dark videos', reasons: ['blurry', 'dark_photo', 'dark_video', 'accidental'] },
 ] as const;
 
 /** The categories to send for the ticked groups; undefined when all are ticked (the normal full scan). */

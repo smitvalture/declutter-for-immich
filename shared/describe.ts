@@ -7,6 +7,7 @@ export const TITLE: Record<string, string> = {
   blurry: 'Blurry', short_video: 'Very short video', dark_video: 'Dark video',
   burst: 'Burst', big_video: 'Big video', old_receipt: 'Old receipt', new: 'New',
   social: 'App saves', collage: 'Collage or frame', dark_photo: 'Dark photo', document: 'Document',
+  accidental: 'Accidental shot',
 };
 
 export const fmtLength = (ms?: number | null) => {
@@ -31,6 +32,7 @@ export const why = (reason: string, total: number, card?: Card): string => ({
   collage: 'Made by Google Photos from other photos.',
   dark_photo: 'Almost black, probably taken by accident.',
   document: 'A photo of a paper, bill or notes. Keep it if you still need it.',
+  accidental: card?.detail && card.detail !== 'Accidental shot' ? `${card.detail}, probably taken by accident.` : 'Probably taken by accident.',
 }[reason] ?? '');
 
 /** The card's name: for receipts and screenshots its kind (OTP, Old ticket, Screen recording), else its category. */
@@ -51,5 +53,5 @@ export const gridLabel = (deleteCount: number, freesBytes: number): string =>
   deleteCount ? `Delete ${deleteCount} · frees ${fmtBytes(freesBytes)}` : 'Keep all';
 
 /** Categories reviewed as a grid of thumbnails (quick to judge at a glance), and how many tiles one grid shows. */
-export const GRID_REASONS: ReadonlySet<string> = new Set(['screenshot', 'whatsapp', 'meme', 'short_video', 'old_receipt', 'social', 'collage', 'dark_photo', 'document']);
+export const GRID_REASONS: ReadonlySet<string> = new Set(['screenshot', 'whatsapp', 'meme', 'short_video', 'old_receipt', 'social', 'collage', 'dark_photo', 'document', 'accidental']);
 export const GRID_MAX = 30;
