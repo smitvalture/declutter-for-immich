@@ -55,7 +55,7 @@ figure{margin:0;width:160px}img{width:160px;height:160px;object-fit:cover;border
 <p>Cards per category: ${[...byReason].map(([k, v]) => `${esc(k)} ${cards(v)}`).join(', ') || 'none'}.</p>
 <p>Defaults: blurry below ${BLUR_MAX}, burst distance ≤ ${BURST_MAX_DIST}, big video ≥ ${fmtBytes(BIG_VIDEO_MIN)}.</p>`;
 
-  for (const reason of ['blurry', 'burst', 'old_receipt', 'big_video', 'dark_video', 'meme', 'screenshot', 'whatsapp', 'short_video', 'duplicate']) {
+  for (const reason of ['blurry', 'burst', 'old_receipt', 'accidental', 'document', 'big_video', 'dark_video', 'meme', 'screenshot', 'whatsapp', 'short_video', 'duplicate']) {
     const list = byReason.get(reason);
     if (!list?.length) continue;
     html += `<h2>${esc(reason)}: ${cards(list)} cards</h2>`;
