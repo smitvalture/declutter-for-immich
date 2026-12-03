@@ -6,7 +6,7 @@
     "node": ">=26"
   },
   "scripts": {
-    "test": "node --test 'test/*.test.ts'",
+    "test": "TZ=Asia/Kolkata node --test 'test/*.test.ts'",
     "start": "node server/main.ts",
     "typecheck": "tsc -p .",
     "build": "vite build --config web/vite.config.ts",
