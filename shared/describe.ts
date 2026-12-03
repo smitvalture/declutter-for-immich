@@ -18,7 +18,7 @@ export const fmtLength = (ms?: number | null) => {
 export const why = (reason: string, total: number, card?: Card): string => ({
   burst: `${total} shots taken seconds apart. The sharpest is marked to keep; tap any shot to change.`,
   big_video: card ? `${fmtBytes(card.sizeBytes ?? 0)}${card.duration ? `, ${fmtLength(card.duration)} long` : ''}.` : '',
-  old_receipt: 'An old screenshot of a receipt, ticket or code.',
+  old_receipt: 'An old receipt, ticket or one-time code.',
   duplicate: `One of ${total} near-identical shots. The best one stays in your library.`,
   screenshot: 'A screenshot, not a camera photo.',
   whatsapp: 'Saved from WhatsApp.',
@@ -33,9 +33,13 @@ export const why = (reason: string, total: number, card?: Card): string => ({
   document: 'A photo of a paper, bill or notes. Keep it if you still need it.',
 }[reason] ?? '');
 
+/** The card's name: for receipts and screenshots its kind (OTP, Old ticket, Screen recording), else its category. */
+export const titleOf = (card: { reason: string; detail: string }): string =>
+  ((card.reason === 'old_receipt' || card.reason === 'screenshot') && card.detail) || (TITLE[card.reason] ?? card.detail);
+
 /** The line under the photo: the reason and the one fact that matters most for deciding. */
 export function summary(card: Card): string {
-  const title = TITLE[card.reason] ?? card.detail;
+  const title = titleOf(card);
   const fact = card.reason === 'burst' ? `${1 + (card.group?.length ?? 0)} shots`
     : card.reason === 'big_video' ? `${fmtBytes(card.sizeBytes ?? 0)}${card.duration ? `, ${fmtLength(card.duration)}` : ''}`
     : card.freesBytes ? `frees ${fmtBytes(card.freesBytes)}` : '';

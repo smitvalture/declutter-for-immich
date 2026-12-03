@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { gridLabel, summary } from '../shared/describe.ts';
+import { gridLabel, summary, titleOf } from '../shared/describe.ts';
 import type { Card } from '../server/routes.ts';
 
 const card = (o: Partial<Card>): Card => ({ assetId: 'a', reason: 'blurry', detail: '', type: 'IMAGE', date: '', ...o });
@@ -15,4 +15,11 @@ test('summary: reason plus the one most useful fact', () => {
 test('grid button label', () => {
   assert.equal(gridLabel(12, 40_000_000), 'Delete 12 · frees 40 MB');
   assert.equal(gridLabel(0, 0), 'Keep all');
+});
+
+test('titleOf shows the kind for receipts and screenshots, the category otherwise', () => {
+  assert.equal(titleOf({ reason: 'old_receipt', detail: 'OTP' }), 'OTP');
+  assert.equal(titleOf({ reason: 'screenshot', detail: 'Screen recording' }), 'Screen recording');
+  assert.equal(titleOf({ reason: 'social', detail: 'Saved from Snapchat' }), 'App saves');
+  assert.equal(titleOf({ reason: 'screenshot', detail: '' }), 'Screenshot', 'no detail: the category');
 });

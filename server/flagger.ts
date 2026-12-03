@@ -1,7 +1,7 @@
 import type { NewSuggestion, Pass, Reason, Store } from './db.ts';
 import { ImmichError, type Asset, type Immich } from './immich.ts';
 import {
-  BLUR_MAX, DARK_MAX, burstGroups, dHash, previewMetrics, faceSharpness, hamming, isReceiptText, isScreenshot,
+  BLUR_MAX, DARK_MAX, burstGroups, dHash, previewMetrics, faceSharpness, hamming, isScreenshot, receiptDue, OTP_DAYS, type ReceiptKind,
   isShortVideo, isWhatsApp, lowDetail, olderThanDays, slowOrUnknownShutter, socialSource, isCollage, isDocumentText,
 } from './detect.ts';
 import { learnedThreshold } from './learn.ts';
@@ -82,15 +82,16 @@ const DOC_HITS_PER_QUERY = 200;
 export const BIG_VIDEO_MIN = 150 * 1024 * 1024;
 export const BURST_MAX_DIST = 10;
 const BURST_WINDOW_MS = 10_000;
-const RECEIPT_MIN_AGE_DAYS = 183;
 const RETRY_DELAY_MS = 5_000;
 const MAX_FAILS_IN_A_ROW = 20; // this many assets failing back to back means Immich is down: abort, write nothing
-const DETAIL: Record<Exclude<Reason, 'duplicate'> | 'motion', string> = {
+const DETAIL: Record<Exclude<Reason, 'duplicate'> | 'motion' | 'otp' | 'ticket' | 'screen_recording', string> = {
   screenshot: 'Screenshot', whatsapp: 'WhatsApp forward', meme: 'Greeting card / meme',
   blurry: 'Looks blurry', short_video: 'Very short video', motion: 'Motion part of a photo you have', dark_video: 'Dark video (pocket?)',
   burst: 'Burst', big_video: 'Big video', old_receipt: 'Old receipt', new: 'New',
   social: 'Saved from a social app', collage: 'Made by Google Photos', dark_photo: 'Dark photo (pocket?)', document: 'Photo of a document',
+  otp: 'OTP', ticket: 'Old ticket', screen_recording: 'Screen recording',
 };
+const KIND_DETAIL: Record<ReceiptKind, string> = { otp: DETAIL.otp, ticket: DETAIL.ticket, receipt: DETAIL.old_receipt };
 // Reasons whose cut-off learns from swipes: default, and which side of it gets flagged.
 export const LEARNABLE: Record<string, { def: number; dir: 'below' | 'above' }> = {
   blurry: { def: BLUR_MAX, dir: 'below' }, dark_video: { def: DARK_MAX, dir: 'below' }, dark_photo: { def: DARK_MAX, dir: 'below' },
@@ -213,20 +214,28 @@ export async function runFlagging(o: FlagOptions): Promise<FlagResult> {
   const notInAlbum = new Set<string>();
   for await (const a of immich.searchMetadata({ isFavorite: false, isNotInAlbum: true })) notInAlbum.add(a.id);
 
-  // 2. Old receipts / OTPs / tickets: old screenshots whose text says so (checked before plain screenshots).
+  // 2. Old receipts / OTPs / tickets, each once it has done its job (an OTP after a day, a ticket a week after its trip,
+  // a receipt after six months). Checked before plain screenshots. `pending`: relabel its waiting screenshot card.
+  const receiptCheck = async (a: Asset, pending: boolean): Promise<boolean | void> => {
+    const taken = a.localDateTime ? new Date(a.localDateTime) : null;
+    if (!taken || !Number.isFinite(taken.getTime())) return;
+    if (now.getTime() - taken.getTime() < OTP_DAYS * 86400_000) return false; // nothing is due yet: no need to read it
+    if (!notInAlbum.has(a.id) || !(await faceless(a))) return;
+    const text = await immich.ocrText(a.id);
+    if (!text.length) return false; // not read yet (or OCR off): look again next run
+    const r = receiptDue(text, taken);
+    if (!r) return;
+    if (r.due > now) return false; // ponytail: re-reads OCR of waiting receipts each run; store the due date if that gets slow
+    if (pending) { if (!o.dryRun) store.relabel(a.id, 'old_receipt', KIND_DETAIL[r.kind], 'screenshot'); }
+    else suggest(a, 'old_receipt', KIND_DETAIL[r.kind]);
+  };
   for (const [i, a] of (on(3) ? all : []).entries()) {
     report(3, i, all.length);
-    if (!isScreenshot(a) || store.isScannedFor(a.id, 'old_receipt') || a.isFavorite || a.isTrashed) continue;
+    // Stills only: Immich reads no text from screen recordings, so they would be asked again every run.
+    if (!isScreenshot(a) || a.type !== 'IMAGE' || store.isScannedFor(a.id, 'old_receipt') || a.isFavorite || a.isTrashed) continue;
     const pendingScreenshot = store.statusOf(a.id) === 'pending' || store.statusOf(a.id) === 'later'; // snoozed ones too (B9)
     if (!pendingScreenshot && unusable(a)) continue;
-    await perAsset(a, async () => {
-      if (!olderThanDays(a, RECEIPT_MIN_AGE_DAYS, now) || !notInAlbum.has(a.id) || !(await faceless(a))) return;
-      const text = await immich.ocrText(a.id);
-      if (!text.length) return false; // not read yet (or OCR off): look again next run
-      if (!isReceiptText(text)) return;
-      if (pendingScreenshot) { if (!o.dryRun) store.relabel(a.id, 'old_receipt', DETAIL.old_receipt, 'screenshot'); }
-      else suggest(a, 'old_receipt', DETAIL.old_receipt);
-    }, 'old_receipt');
+    await perAsset(a, () => receiptCheck(a, pendingScreenshot), 'old_receipt');
   }
 
   // 3. Filename rules (high confidence; only favorites are protected).

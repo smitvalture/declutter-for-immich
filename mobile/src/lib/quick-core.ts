@@ -1,7 +1,7 @@
 // The Quick review widget's pure parts: which cards it shows, and what its taps send to the server.
 import type { Card } from '../../../server/routes.ts';
 import { isPick } from '../../../shared/burst.ts';
-import { TITLE } from '../../../shared/describe.ts';
+import { titleOf } from '../../../shared/describe.ts';
 
 export type Decision = { id: string; action: 'keep' | 'delete' };
 /** One photo on the widget; `image` is a file URL in the widgets directory. */
@@ -22,7 +22,7 @@ export function batchBody(decisions: Decision[]): { deleteIds: string[]; keepIds
 
 export const itemFor = (card: Card, image: string): QuickItem => ({
   id: card.assetId,
-  label: TITLE[card.reason] ?? card.detail,
+  label: titleOf(card),
   date: card.date ? new Date(card.date).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }) : '',
   image,
 });

@@ -298,13 +298,34 @@ test('old receipts: screenshot older than 6 months whose text matches; relabels 
   const assets = [
     A('r1', { originalFileName: 'Screenshot_1.png', localDateTime: '2025-01-01T00:00:00Z', ocr: ['UPI transaction successful'] }),
     A('r2', { originalFileName: 'Screenshot_2.png', localDateTime: '2025-01-01T00:00:00Z', ocr: ['Happy Diwali'] }),
-    A('r3', { originalFileName: 'Screenshot_3.png', localDateTime: '2026-11-01T00:00:00Z', ocr: ['Your OTP is 123'] }), // too new
+    A('r3', { originalFileName: 'Screenshot_3.png', localDateTime: '2026-11-01T00:00:00Z', ocr: ['Your OTP is 123'] }), // an OTP is old after a day
     A('r4', { originalFileName: 'Screenshot_4.png', localDateTime: '2025-01-01T00:00:00Z', ocr: ['Paid 250'], faces: 1 }),
   ];
   const store = openStore(':memory:');
   store.addSuggestions([{ assetId: 'r1', reason: 'screenshot', detail: 'Screenshot', score: 1, groupId: null, sizeBytes: 1, batchDate: 'd0' }]);
   await run(fakeImmich({ assets }), assets, { store });
-  assert.deepEqual(reasons(store), { r1: 'old_receipt', r2: 'screenshot', r3: 'screenshot', r4: 'screenshot' });
+  assert.deepEqual(reasons(store), { r1: 'old_receipt', r2: 'screenshot', r3: 'old_receipt', r4: 'screenshot' });
+  assert.equal(store.nextPending(10).find((s) => s.assetId === 'r3')?.detail, 'OTP');
+});
+
+test('tickets wait until a week after their date, and are looked at again until then', async () => {
+  const shot = (id: string, ocr: string[]) => A(id, { originalFileName: `Screenshot_${id}.png`, localDateTime: '2026-11-01T00:00:00Z', ocr });
+  const assets = [shot('past', ['PNR 123', 'Journey 10/11/2026']), shot('future', ['PNR 456', 'Journey 20/11/2026']), shot('bill', ['Paid 250'])];
+  const { store } = await run(fakeImmich({ assets }), assets); // now = 2026-11-24
+  assert.equal(store.nextPending(10).find((s) => s.assetId === 'past')?.detail, 'Old ticket');
+  assert.equal(reasons(store).future, 'screenshot', 'trip + 7 days is 27 Nov: not yet');
+  assert.equal(store.isScannedFor('future', 'old_receipt'), false, 'looked at again next run');
+  assert.equal(store.isScannedFor('bill', 'old_receipt'), false, 'a young receipt too');
+  await run(fakeImmich({ assets }), assets, { store, now: new Date('2026-11-28T00:00:00Z') });
+  assert.equal(store.nextPending(10).find((s) => s.assetId === 'future')?.detail, 'Old ticket', 'relabelled once due');
+});
+
+test('screen recordings never go through the OCR check', async () => {
+  const assets = [A('rec', { type: 'VIDEO', originalFileName: 'Screen_Recording_20250101.mp4', localDateTime: '2025-01-01T00:00:00Z' })];
+  let asked = 0;
+  const im = fakeImmich({ assets }); const ocr = im.ocrText; im.ocrText = async (id) => { asked++; return ocr(id); };
+  await run(im, assets);
+  assert.equal(asked, 0);
 });
 
 test('OCR failing for one asset just skips it for receipts (Review Focus 4)', async () => {

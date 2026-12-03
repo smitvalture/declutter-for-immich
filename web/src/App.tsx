@@ -9,7 +9,7 @@ import { burstOutcome, burstPlan, emptyCategory, isPick, missingAction, selectio
 import { Progress } from './Progress.tsx';
 import { Settings } from './Settings.tsx';
 import type { Me } from './Gate.tsx';
-import { GRID_REASONS, TITLE, summary, why } from '../../shared/describe.ts';
+import { GRID_REASONS, TITLE, summary, titleOf, why } from '../../shared/describe.ts';
 import { Sheet } from './Sheet.tsx';
 import { tick } from './haptics.ts';
 import { entryHistory, tabFromSearch, tabNavigator, urlFor, type Tab } from './nav.ts';
@@ -363,7 +363,7 @@ export function App({ me }: { me: Me }) {
             </div>
           )}
           {card && (
-            <Sheet open={info} title={TITLE[card.reason] ?? card.detail} onClose={() => setInfo(false)}>
+            <Sheet open={info} title={titleOf(card)} onClose={() => setInfo(false)}>
               <p className="why">{why(card.reason, copies + (card.keep?.length ?? 0), card)}</p>
               <dl className="facts">
                 {card.date && <><dt>Taken</dt><dd>{fmtDate(card.date)}</dd></>}
