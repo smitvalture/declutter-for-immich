@@ -9,6 +9,12 @@ on:
     branches: ['main']
     paths: ['mobile/**', 'shared/**'] # shared/ is bundled into the app
 
+# A newer push cancels a run still in progress: the newest commit is what ships. Safe, because each run decides from
+# its own fingerprint whether a Play build is needed, so a cancelled build is redone by the run that replaced it.
+concurrency:
+  group: release-android
+  cancel_in_progress: true
+
 jobs:
   fingerprint:
     type: fingerprint

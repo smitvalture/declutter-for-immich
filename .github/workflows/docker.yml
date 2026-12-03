@@ -7,6 +7,10 @@ on:
     tags: ['v*']
     paths-ignore: ['mobile/**', '**.md']
   workflow_dispatch:
+# A newer push cancels a build still running for the same branch or tag, so :latest is always the newest commit.
+concurrency:
+  group: docker-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
   packages: write
