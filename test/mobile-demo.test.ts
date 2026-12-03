@@ -10,9 +10,9 @@ import type { Card } from '../server/routes.ts';
 const demo = () => createApi({ server: DEMO_SERVER, token: 'demo', onSignedOut: () => {} });
 const cards = (api: ReturnType<typeof demo>, reason = '') => api.get<{ items: Card[] }>(queuePath(reason, 50)).then((r) => r.items);
 
-test('demo: signed in as a non-admin, with every category waiting', async () => {
+test('demo: signed in as the admin, with every category waiting', async () => {
   const api = demo();
-  assert.deepEqual(await api.get('/api/me'), { name: 'Sample photos', isAdmin: false, enabled: true });
+  assert.deepEqual(await api.get('/api/me'), { name: 'Sample photos', isAdmin: true, enabled: true });
   const cats = (await api.get<{ items: { reason: string; cards: number }[] }>('/api/categories')).items;
   assert.deepEqual(cats.map((c) => c.reason).sort(), ['blurry', 'burst', 'duplicate', 'new', 'whatsapp']);
   const all = await cards(api);
@@ -77,4 +77,14 @@ test('demo: photos come from public sample images, never from a server', () => {
   assert.match(mediaUri(DEMO_SERVER, 'burst-1', 'preview'), /^https:\/\/picsum\.photos\/id\/\d+\/\d+\/\d+/);
   assert.match(mediaUri(DEMO_SERVER, 'blurry-1', 'thumb'), /blur=\d/);
   assert.equal(mediaUri('https://s', 'x', 'thumb'), 'https://s/media/x/thumb');
+});
+
+test('demo: the admin sees sample people and can turn them off and on', async () => {
+  const api = demo();
+  const people = (await api.get<{ items: { id: string; enabled: boolean; isAdmin: boolean }[] }>('/api/admin/people')).items;
+  assert.ok(people.length > 1);
+  const other = people.find((p) => !p.isAdmin)!;
+  const off = await api.post<{ items: { id: string; enabled: boolean }[] }>(`/api/admin/people/${other.id}`, { enabled: !other.enabled });
+  assert.equal(off.items.find((p) => p.id === other.id)!.enabled, !other.enabled);
+  assert.equal((await api.get<{ items: { id: string; enabled: boolean }[] }>('/api/admin/people')).items.find((p) => p.id === other.id)!.enabled, !other.enabled);
 });

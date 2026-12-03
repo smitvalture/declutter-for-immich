@@ -48,17 +48,14 @@ Declutter is an independent project and is not affiliated with Immich.
 
 https://smitvalture.in/declutter/privacy (its source lives with that website, not in this repo).
 
-## App access (Policy → App content → App access)
+## Sign-in details (Policy → App content → Sign-in details, was "App access")
 
-Choose "All or some functionality in my app is restricted", then add instructions:
+Answer "Yes", then Add instructions:
 
 - Name: Demo mode (no account needed)
 - Username and password: leave them empty.
-- Any other instructions:
+- Any other information (500 max):
 
-  Declutter normally signs in to the person's own self-hosted Declutter + Immich server, which is reachable only on
-  their private network. To review the app, open it and tap "No server? Try with sample photos" below the Sign in
-  button. Every screen then works on a built-in sample library of photos: swipe left to delete, right to keep,
-  Delete all on burst and duplicate cards, Undo, Restore and Empty bin on the Deleted tab, Progress, and Settings.
-  In this mode decisions stay on the phone (the sample photos load from picsum.photos), and the sample library
-  resets when the app restarts.
+  No account needed. Declutter normally signs in to the user's own self-hosted Immich server, which only they can reach. To review the app, open it and tap "No server? Try with sample photos" below the Sign in button. Every screen then works on a built-in sample library, signed in as the admin: swipe to delete or keep, Undo, the Deleted tab (Restore, Empty bin), Progress, and Settings with the People list. Demo decisions stay on the phone.
+
+- Tick "Sign-in details in this declaration provide full access".

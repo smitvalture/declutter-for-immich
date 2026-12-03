@@ -103,11 +103,21 @@ export function createDemoFetch(now = () => new Date()): typeof globalThis.fetch
   }
 
   let times = { scanAt: '04:00', remindAt: '09:00' };
+  // Sample housemates, so the admin's People list shows (and can be turned off and on) in the demo.
+  const others = [
+    { id: 'demo-bea', name: 'Bea', enabled: true, isAdmin: false, freedBytes: 2.4e9, deleted: 318, cards: 12 },
+    { id: 'demo-ana', name: 'Ana', enabled: false, isAdmin: false, freedBytes: 0, deleted: 0, cards: 0 },
+  ];
+  const people = () => {
+    const { deleted, freedBytes } = stats();
+    return { items: [{ id: 'demo', name: 'Sample photos', enabled: true, isAdmin: true, freedBytes, deleted, cards: cardCount(pending()) }, ...others] };
+  };
   return (async (input: RequestInfo | URL, init: RequestInit = {}) => {
     const url = new URL(String(input)), p = url.pathname, method = init.method ?? 'GET';
     const body = init.body ? JSON.parse(String(init.body)) : {};
     if (method === 'GET') {
-      if (p === '/api/me') return json(200, { name: 'Sample photos', isAdmin: false, enabled: true });
+      if (p === '/api/me') return json(200, { name: 'Sample photos', isAdmin: true, enabled: true }); // admin, so every screen is reachable
+      if (p === '/api/admin/people') return json(200, people());
       if (p === '/api/queue') return json(200, { items: queue(Number(url.searchParams.get('limit') ?? 10), url.searchParams.get('reason') ?? undefined) });
       if (p === '/api/categories') {
         const reasons = [...new Set(pending().map((r) => r.reason))];
@@ -162,6 +172,12 @@ export function createDemoFetch(now = () => new Date()): typeof globalThis.fetch
         return json(200, { purged, skipped: (body.assetIds as string[]).filter((id) => !purged.includes(id)) });
       }
       if (p === '/api/settings') { times = { ...times, ...body }; return json(200, times); }
+      if (p.startsWith('/api/admin/people/')) {
+        const o = others.find((x) => x.id === decodeURIComponent(p.slice('/api/admin/people/'.length)));
+        if (!o) return json(404, { error: 'No such person' });
+        o.enabled = !!body.enabled;
+        return json(200, people());
+      }
       if (p === '/api/flag-now') return json(200, { skippedBusy: false, added: 0 });
       if (p === '/api/thresholds/reset') return json(200, { threshold: 0 });
       if (p === '/api/logout') return json(200, { ok: true });
