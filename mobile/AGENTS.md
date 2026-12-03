@@ -42,7 +42,7 @@ Docs: https://docs.expo.dev/eas/index.md
 
 ## Releasing (Declutter)
 
-- **iPhone (free Apple account, weekly):** plug the iPhone in, then `scripts/reinstall-ios.sh` — a Release build on
+- **iPhone (free Apple account, weekly):** plug the iPhone in, then `DECLUTTER_TEAM=<your team ID> scripts/reinstall-ios.sh` — a Release build on
   the `production` channel; Settings › About shows the date it stops opening (build + 7 days).
 - **Android:** `npx eas-cli@latest build -p android --profile preview` → an APK on the `preview` channel (EAS keeps
   the keystore); install from the build page.
