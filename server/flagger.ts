@@ -1,7 +1,7 @@
 import type { NewSuggestion, Pass, Reason, Store } from './db.ts';
 import { ImmichError, type Asset, type Immich } from './immich.ts';
 import {
-  BLUR_MAX, DARK_MAX, burstGroups, dHash, previewMetrics, faceSharpness, hamming, isScreenshot, receiptDue, OTP_DAYS, type ReceiptKind,
+  BLUR_MAX, DARK_MAX, burstGroups, dHash, previewMetrics, faceSharpness, hamming, isScreenshot, receiptDue, receiptKind, OTP_DAYS, type ReceiptKind,
   isShortVideo, isWhatsApp, lowDetail, olderThanDays, slowOrUnknownShutter, socialSource, isCollage, isDocumentText,
 } from './detect.ts';
 import { learnedThreshold } from './learn.ts';
@@ -79,6 +79,8 @@ const MEME_QUERIES = ['good morning greeting card with flowers and text', 'meme 
 const MEME_HITS_PER_QUERY = 200;
 const DOC_QUERIES = ['photo of a printed document, bill or form', 'handwritten notes or whiteboard'];
 const DOC_HITS_PER_QUERY = 200;
+const TICKET_QUERIES = ['train ticket', 'boarding pass', 'parking ticket', 'bill receipt'];
+const TICKET_HITS_PER_QUERY = 200;
 export const BIG_VIDEO_MIN = 150 * 1024 * 1024;
 export const BURST_MAX_DIST = 10;
 const BURST_WINDOW_MS = 10_000;
@@ -237,6 +239,15 @@ export async function runFlagging(o: FlagOptions): Promise<FlagResult> {
     if (!pendingScreenshot && unusable(a)) continue;
     await perAsset(a, () => receiptCheck(a, pendingScreenshot), 'old_receipt');
   }
+  // Camera photos of tickets and bills: smart-search hits, the same check.
+  const ticketHits = new Set<string>();
+  for (const q of on(3) ? TICKET_QUERIES : []) {
+    for (const a of await immich.smartSearch(q, TICKET_HITS_PER_QUERY)) {
+      if (ticketHits.has(a.id) || unusable(a) || store.isScannedFor(a.id, 'old_receipt') || a.type !== 'IMAGE' || isScreenshot(a) || !a.exifInfo?.make) continue;
+      ticketHits.add(a.id);
+      await perAsset(a, () => receiptCheck(a, false), 'old_receipt');
+    }
+  }
 
   // 3. Filename rules (high confidence; only favorites are protected).
   // Samsung motion photos export as name.jpg + name.MP4: a short clip with a same-name still is just its motion.
@@ -329,6 +340,7 @@ export async function runFlagging(o: FlagOptions): Promise<FlagResult> {
         if (!(await faceless(a))) return;
         const text = await immich.ocrText(a.id);
         if (!text.length) return false; // not read yet: look again next run
+        if (receiptKind(text)) return receiptCheck(a, false); // a ticket or receipt: wins, on its own timing
         if (isDocumentText(text)) suggest(a, 'document', DETAIL.document);
       }, 'document');
     }

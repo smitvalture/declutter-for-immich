@@ -10,7 +10,7 @@ const A = (id: string, o: Partial<FakeAsset> = {}): FakeAsset => ({
   exifInfo: { make: 'samsung', fileSizeInByte: 100 }, sharpness: 10, brightness: 120, ...o,
 });
 
-function fakeImmich({ assets = [] as FakeAsset[], dups = [] as DuplicateGroup[], memes = [] as FakeAsset[], docs = [] as FakeAsset[], busy = false, failOn = '' }) {
+function fakeImmich({ assets = [] as FakeAsset[], dups = [] as DuplicateGroup[], memes = [] as FakeAsset[], docs = [] as FakeAsset[], tickets = [] as FakeAsset[], busy = false, failOn = '' }) {
   const fail = (what: string) => { if (failOn === what) throw new ImmichError(502, what); };
   const im = {
     queuesBusy: async () => busy,
@@ -19,9 +19,9 @@ function fakeImmich({ assets = [] as FakeAsset[], dups = [] as DuplicateGroup[],
       fail('search');
       yield* assets.filter((a) => !a.isFavorite && (!body.isNotInAlbum || !a.inAlbum));
     },
-    smartSearch: async (q: string) => { fail('smart'); return /document|notes/.test(q) ? docs : memes; },
-    faceCount: async (id: string) => assets.concat(memes, docs).find((a) => a.id === id)?.faces ?? 0,
-    ocrText: async (id: string) => { fail('ocr'); return assets.concat(docs).find((a) => a.id === id)?.ocr ?? []; },
+    smartSearch: async (q: string) => { fail('smart'); return /document|notes/.test(q) ? docs : /ticket|boarding|receipt/.test(q) ? tickets : memes; },
+    faceCount: async (id: string) => assets.concat(memes, docs, tickets).find((a) => a.id === id)?.faces ?? 0,
+    ocrText: async (id: string) => { fail('ocr'); return assets.concat(docs, tickets).find((a) => a.id === id)?.ocr ?? []; },
   };
   return im as unknown as Immich;
 }
@@ -524,7 +524,7 @@ test('a nearly black photo outside albums is a dark photo; a dark one with faces
 });
 
 test('photos of documents: smart-search hits that are camera photos full of text and without faces', async () => {
-  const words = 'Tax invoice number total amount payable date customer address phone GST rate quantity price item description signature bank account branch code due'.split(' ');
+  const words = 'Minutes of the society meeting held on Sunday members present agenda water tank repair lift maintenance parking rules garden budget next meeting secretary chairman notes'.split(' ');
   const docs = [A('doc', { ocr: [words.join(' ')] }), A('little', { ocr: ['Hello world'] }), A('face', { faces: 2, ocr: [words.join(' ')] }),
     A('shot', { originalFileName: 'Screenshot_1.png', ocr: [words.join(' ')] })];
   const { store } = await run(fakeImmich({ docs }), []);
@@ -548,7 +548,7 @@ test('choosing only blurry and dark still measures photos the filename step woul
 });
 
 test('new rules also look once at photos an earlier scan already checked and found nothing in', async () => {
-  const words = 'Tax invoice number total amount payable date customer address phone GST rate quantity price item description signature bank account branch code due'.split(' ');
+  const words = 'Minutes of the society meeting held on Sunday members present agenda water tank repair lift maintenance parking rules garden budget next meeting secretary chairman notes'.split(' ');
   const assets = [A('sn', { originalFileName: 'Snapchat-273690755.jpg', ...NO_MAKE }), A('c', { originalFileName: '20260923_053411-COLLAGE.jpg', ...NO_MAKE }),
     A('dk', { brightness: 5 })];
   const docs = [A('doc', { ocr: [words.join(' ')] })];
@@ -566,4 +566,24 @@ test('a scan says how many it found in all and what it added per category', asyn
   assert.equal(r.found, 3, 'found, before the daily cap');
   assert.equal(r.added, 2);
   assert.equal(Object.values(r.byReason).reduce((a, b) => a + b, 0), 2);
+});
+
+test('camera photos of tickets: same timing, never faces/favourites/albums, ticket beats document', async () => {
+  const words = Array.from({ length: 25 }, (_, i) => `word${i}x`).join(' ');
+  const t = (id: string, o: Partial<FakeAsset> = {}) => A(id, { localDateTime: '2025-01-01T00:00:00Z', ocr: ['PNR 123', 'Journey 05/01/2025', words], ...o });
+  const tickets = [t('tk'), t('face', { faces: 1 }), t('fav', { isFavorite: true }), t('alb', { inAlbum: true }),
+    t('soon', { localDateTime: '2026-11-20T00:00:00Z', ocr: ['PNR 9', 'Journey 30/11/2026', words] })];
+  const im = fakeImmich({ assets: tickets, tickets, docs: tickets });
+  const { store } = await run(im, tickets);
+  assert.deepEqual(reasons(store), { tk: 'old_receipt' });
+  assert.equal(store.nextPending(1)[0].detail, 'Old ticket');
+  assert.equal(store.isScannedFor('soon', 'old_receipt'), false, 'not due: looked at again, and not a document meanwhile');
+});
+
+test('a document-search hit that is really a receipt is not lost: it becomes an old receipt when due', async () => {
+  const docs = [A('inv', { localDateTime: '2025-01-01T00:00:00Z', ocr: ['Tax invoice', 'Amount paid 1,200'] }),
+    A('young', { localDateTime: '2026-11-01T00:00:00Z', ocr: ['Tax invoice', 'Amount paid 1,200'] })];
+  const { store } = await run(fakeImmich({ assets: docs, docs }), docs);
+  assert.deepEqual(reasons(store), { inv: 'old_receipt' });
+  assert.equal(store.isScannedFor('young', 'document'), false, 'not due yet: looked at again');
 });
