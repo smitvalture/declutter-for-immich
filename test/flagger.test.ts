@@ -314,11 +314,13 @@ test('tickets wait until a week after their date, and are looked at again until 
   const assets = [shot('past', ['PNR 123', 'Journey 10/11/2026']), shot('future', ['PNR 456', 'Journey 20/11/2026']), shot('bill', ['Paid 250'])];
   const { store } = await run(fakeImmich({ assets }), assets); // now = 2026-11-24
   assert.equal(store.nextPending(10).find((s) => s.assetId === 'past')?.detail, 'Old ticket');
-  assert.equal(reasons(store).future, 'screenshot', 'trip + 7 days is 27 Nov: not yet');
+  assert.equal(reasons(store).future, undefined, 'trip + 7 days is 27 Nov: not suggested at all yet, not even as a screenshot');
   assert.equal(store.isScannedFor('future', 'old_receipt'), false, 'looked at again next run');
   assert.equal(store.isScannedFor('bill', 'old_receipt'), false, 'a young receipt too');
   await run(fakeImmich({ assets }), assets, { store, now: new Date('2026-11-28T00:00:00Z') });
-  assert.equal(store.nextPending(10).find((s) => s.assetId === 'future')?.detail, 'Old ticket', 'relabelled once due');
+  assert.equal(store.nextPending(10).find((s) => s.assetId === 'future')?.detail, 'Old ticket', 'suggested once due');
+  const only = await run(fakeImmich({ assets }), assets, { only: ['screenshot'] });
+  assert.equal(reasons(only.store).future, undefined, 'a Screenshots-only scan holds it back too');
 });
 
 test('screen recordings never go through the OCR check', async () => {
@@ -573,7 +575,7 @@ test('camera photos of tickets: same timing, never faces/favourites/albums, tick
   const words = Array.from({ length: 25 }, (_, i) => `word${i}x`).join(' ');
   const t = (id: string, o: Partial<FakeAsset> = {}) => A(id, { localDateTime: '2025-01-01T00:00:00Z', ocr: ['PNR 123', 'Journey 05/01/2025', words], ...o });
   const tickets = [t('tk'), t('face', { faces: 1 }), t('fav', { isFavorite: true }), t('alb', { inAlbum: true }),
-    t('soon', { localDateTime: '2026-11-20T00:00:00Z', ocr: ['PNR 9', 'Journey 30/11/2026', words] })];
+    t('soon', { localDateTime: '2026-11-20T00:00:00Z', ocr: ['PNR 9', 'Journey 30/11/2026', words], sharpness: 0.3 })]; // blurry, but a ticket not due
   const im = fakeImmich({ assets: tickets, tickets, docs: tickets });
   const { store } = await run(im, tickets);
   assert.deepEqual(reasons(store), { tk: 'old_receipt' });
@@ -604,4 +606,11 @@ test('accidental shots: smart-search hits confirmed by pixels; never faces, favo
   const { store } = await run(fakeImmich({ assets: acc, accidents: acc }), acc, { only: ['accidental'] });
   assert.deepEqual(reasons(store), { fg: 'accidental', fl: 'accidental' });
   assert.deepEqual(store.nextPending(10).map((s) => s.detail).sort(), ['Finger over the lens', 'Nothing in the frame']);
+});
+
+test('screen recordings keep the album and face protection', async () => {
+  const rec = (id: string, o: Partial<FakeAsset> = {}) => A(id, { type: 'VIDEO', originalFileName: `RPReplay_Final${id}.MP4`, duration: 20000, ...o });
+  const assets = [rec('ok'), rec('alb', { inAlbum: true }), rec('face', { faces: 2 })];
+  const { store } = await run(fakeImmich({ assets }), assets);
+  assert.deepEqual(reasons(store), { ok: 'screenshot' });
 });

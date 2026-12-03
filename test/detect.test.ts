@@ -221,3 +221,15 @@ test('accidentalKind: flat frame, finger in a corner, normal photo', async () =>
   assert.equal(await accidentalKind(checker), null);
   assert.equal(await accidentalKind(await withCorner({ r: 60, g: 90, b: 200 })), null, 'a blurry corner that is not skin-coloured');
 });
+
+test('latestDate also reads ordinals, month-first, short years after a month name, and year-less dates', () => {
+  const taken = day('2026-01-01');
+  assert.deepEqual(latestDate(['12th March 2026']), day('2026-03-12'));
+  assert.deepEqual(latestDate(['Flight on Mar 20, 2026']), day('2026-03-20'));
+  assert.deepEqual(latestDate(['12 Mar 26']), day('2026-03-12'));
+  assert.deepEqual(latestDate(['DEP 12MAR2026']), day('2026-03-12'));
+  assert.deepEqual(latestDate(['Sat, 14 Mar'], taken), day('2026-03-14'), 'year-less: the next 14 March after the photo');
+  assert.deepEqual(latestDate(['Mon, 5 Jan'], day('2026-12-28')), day('2027-01-05'), 'year-less across new year');
+  assert.equal(latestDate(['Sat, 14 Mar']), null, 'year-less needs the photo date');
+  assert.equal(latestDate(['you may pay 5 more']), null);
+});

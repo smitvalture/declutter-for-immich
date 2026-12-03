@@ -127,24 +127,42 @@ const utcDay = (y: number, m: number, d: number): Date | null => { // null unles
   const t = new Date(Date.UTC(y, m - 1, d));
   return t.getUTCFullYear() === y && t.getUTCMonth() === m - 1 && t.getUTCDate() === d ? t : null;
 };
-/** Every date written in the text, read day-first (Indian order): 12/03/2026, 12-03-26, 12 Mar 2026, 12-Mar-2026, 2026-03-12. */
-function datesIn(lines: string[]): Date[] {
+const monthOf = (name: string) => { const n = name.toLowerCase(); return MONTHS.findIndex((f) => n === f || n === f.slice(0, 3)) + 1; }; // 0: not a month
+/**
+ * Every date written in the text, read day-first (Indian order): 12/03/2026, 12-03-26, 12 Mar 2026, 12th March 2026,
+ * 12-Mar-2026, 12MAR2026, 12 Mar 26, Mar 12, 2026, 2026-03-12. A year-less "Sat, 14 Mar" is the first 14 March from a
+ * month before the photo on (null without the photo's date).
+ */
+function datesIn(lines: string[], takenAt?: Date): Date[] {
   const out: (Date | null)[] = [];
+  const yearless = (m: number, d: number) => {
+    if (!takenAt) return null;
+    const from = takenAt.getTime() - 30 * 86400_000, y = takenAt.getUTCFullYear();
+    const t = utcDay(y, m, d);
+    return t && t.getTime() >= from ? t : utcDay(y + 1, m, d);
+  };
   for (const l of lines) {
     for (const m of l.matchAll(/(?<!\d)(\d{4})-(\d{2})-(\d{2})(?!\d)/g)) out.push(utcDay(+m[1], +m[2], +m[3]));
     for (const m of l.matchAll(/(?<![\d-])(\d{1,2})[/.-](\d{1,2})[/.-](\d{4}|\d{2})(?![\d-])/g)) {
       out.push(utcDay(m[3].length === 2 ? 2000 + +m[3] : +m[3], +m[2], +m[1]));
     }
-    for (const m of l.matchAll(/(?<!\d)(\d{1,2})[ .-]([a-z]{3,9})[ .,-]+(\d{4})(?!\d)/gi)) {
-      const name = m[2].toLowerCase(), mon = MONTHS.findIndex((f) => name === f || name === f.slice(0, 3));
-      if (mon >= 0) out.push(utcDay(+m[3], mon + 1, +m[1]));
+    // 12 Mar 2026, 12th March 2026, 12-Mar-26, 12MAR2026, Sat 14 Mar
+    for (const m of l.matchAll(/(?<![\da-z])(\d{1,2})(?:st|nd|rd|th)?[ .-]?([a-z]{3,9})(?![a-z])\.?(?:[ .,-]*(\d{4}|\d{2})(?!\d))?/gi)) {
+      const mon = monthOf(m[2]);
+      if (mon) out.push(m[3] ? utcDay(m[3].length === 2 ? 2000 + +m[3] : +m[3], mon, +m[1]) : yearless(mon, +m[1]));
+    }
+    // Mar 12, 2026
+    for (const m of l.matchAll(/(?<![a-z])([a-z]{3,9})(?![a-z])\.? ?(\d{1,2})(?:st|nd|rd|th)?,? +(\d{4})(?!\d)/gi)) {
+      const mon = monthOf(m[1]);
+      if (mon) out.push(utcDay(+m[3], mon, +m[2]));
     }
   }
   return out.filter((d): d is Date => d !== null);
 }
-/** The latest date written in the text (UTC midnight), or null. */
-export function latestDate(lines: string[], notAfter?: Date): Date | null {
-  const ds = datesIn(lines).filter((d) => !notAfter || d <= notAfter);
+/** The latest date written in the text (UTC midnight), or null. With the photo's date: year-less dates count, and dates over a year after it don't. */
+export function latestDate(lines: string[], takenAt?: Date): Date | null {
+  const notAfter = takenAt && takenAt.getTime() + 365 * 86400_000;
+  const ds = datesIn(lines, takenAt).filter((d) => !notAfter || d.getTime() <= notAfter);
   return ds.length ? new Date(Math.max(...ds.map(Number))) : null;
 }
 
@@ -156,7 +174,7 @@ export function receiptDue(lines: string[], takenAt: Date): { kind: ReceiptKind;
   if (!kind) return null;
   if (kind === 'otp') return { kind, due: plusDays(takenAt, OTP_DAYS) };
   if (kind === 'receipt') return { kind, due: plusDays(takenAt, RECEIPT_DAYS) };
-  const trip = latestDate(lines, plusDays(takenAt, 365));
+  const trip = latestDate(lines, takenAt);
   return { kind, due: trip ? plusDays(trip, TICKET_AFTER_DAYS) : plusDays(takenAt, TICKET_NO_DATE_DAYS) };
 }
 

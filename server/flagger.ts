@@ -1,7 +1,7 @@
 import type { NewSuggestion, Pass, Reason, Store } from './db.ts';
 import { ImmichError, type Asset, type Immich } from './immich.ts';
 import {
-  BLUR_MAX, DARK_MAX, burstGroups, dHash, previewMetrics, faceSharpness, hamming, isScreenshot, accidentalKind, receiptDue, receiptKind, OTP_DAYS, type ReceiptKind,
+  BLUR_MAX, DARK_MAX, burstGroups, dHash, previewMetrics, faceSharpness, hamming, isScreenshot, accidentalKind, receiptDue, receiptKind, type ReceiptKind,
   isShortVideo, isWhatsApp, lowDetail, olderThanDays, slowOrUnknownShutter, socialSource, isCollage, isDocumentText,
 } from './detect.ts';
 import { learnedThreshold } from './learn.ts';
@@ -156,7 +156,8 @@ export async function runFlagging(o: FlagOptions): Promise<FlagResult> {
   const keepers = new Set<string>(); // kept copies of duplicate groups: never suggested for any reason
   const inDuplicates = new Set<string>(); // members of Immich duplicate groups: never part of a burst
 
-  const unusable = (a: Asset) => a.isFavorite || a.isTrashed || keepers.has(a.id) || scanned.has(a.id) || store.isKnown(a.id);
+  const waiting = new Set<string>(); // tickets before their trip (+ a week): no step may suggest them yet
+  const unusable = (a: Asset) => waiting.has(a.id) || a.isFavorite || a.isTrashed || keepers.has(a.id) || scanned.has(a.id) || store.isKnown(a.id);
   const seen = (a: Asset) => unusable(a) || store.isScanned(a.id);
   const fresh = (a: Asset, pass: Pass) => !unusable(a) && !store.isScannedFor(a.id, pass);
   const suggest = (a: Asset, reason: Reason, detail: string, x: Extra = {}) => {
@@ -226,17 +227,22 @@ export async function runFlagging(o: FlagOptions): Promise<FlagResult> {
   const receiptCheck = async (a: Asset, pending: boolean): Promise<boolean | void> => {
     const taken = a.localDateTime ? new Date(a.localDateTime) : null;
     if (!taken || !Number.isFinite(taken.getTime())) return;
-    if (now.getTime() - taken.getTime() < OTP_DAYS * 86400_000) return false; // nothing is due yet: no need to read it
     if (!notInAlbum.has(a.id) || !(await faceless(a))) return;
     const text = await immich.ocrText(a.id);
     if (!text.length) return false; // not read yet (or OCR off): look again next run
     const r = receiptDue(text, taken);
     if (!r) return;
-    if (r.due > now) return false; // ponytail: re-reads OCR of waiting receipts each run; store the due date if that gets slow
+    if (r.due > now) { // ponytail: re-reads OCR of waiting receipts each run; store the due date if that gets slow
+      if (r.kind === 'ticket') waiting.add(a.id); // held back from every other step until its trip is past
+      return false;
+    }
+    if (!want('old_receipt')) return false; // due, but not chosen in this scan: the next full scan suggests it
     if (pending) { if (!o.dryRun) store.relabel(a.id, 'old_receipt', KIND_DETAIL[r.kind], 'screenshot'); }
     else suggest(a, 'old_receipt', KIND_DETAIL[r.kind]);
   };
-  for (const [i, a] of (on(3) ? all : []).entries()) {
+  // Also when only steps that could otherwise suggest a ticket run (screenshots, accidental, blurry).
+  const holdTickets = on(3) || on(4) || on(11) || on(12);
+  for (const [i, a] of (holdTickets ? all : []).entries()) {
     report(3, i, all.length);
     // Stills only: Immich reads no text from screen recordings, so they would be asked again every run.
     if (!isScreenshot(a) || a.type !== 'IMAGE' || store.isScannedFor(a.id, 'old_receipt') || a.isFavorite || a.isTrashed) continue;
@@ -246,7 +252,7 @@ export async function runFlagging(o: FlagOptions): Promise<FlagResult> {
   }
   // Camera photos of tickets and bills: smart-search hits, the same check.
   const ticketHits = new Set<string>();
-  for (const q of on(3) ? TICKET_QUERIES : []) {
+  for (const q of holdTickets ? TICKET_QUERIES : []) {
     for (const a of await immich.smartSearch(q, TICKET_HITS_PER_QUERY)) {
       if (ticketHits.has(a.id) || unusable(a) || store.isScannedFor(a.id, 'old_receipt') || a.type !== 'IMAGE' || isScreenshot(a) || !a.exifInfo?.make) continue;
       ticketHits.add(a.id);
@@ -270,7 +276,11 @@ export async function runFlagging(o: FlagOptions): Promise<FlagResult> {
       if (want('social') && want('collage')) passScans.push({ assetId: a.id, pass: 'apps' });
     }
     if (src || collage || seen(a)) continue;
-    if (isScreenshot(a)) { if (want('screenshot')) suggest(a, 'screenshot', a.type === 'VIDEO' ? DETAIL.screen_recording : DETAIL.screenshot); }
+    if (isScreenshot(a)) {
+      if (want('screenshot') && a.type !== 'VIDEO') suggest(a, 'screenshot', DETAIL.screenshot);
+      // A screen recording can be a family video call: albums and faces stay protected.
+      else if (want('screenshot')) await perAsset(a, async () => { if (notInAlbum.has(a.id) && await faceless(a)) suggest(a, 'screenshot', DETAIL.screen_recording); });
+    }
     else if (isWhatsApp(a)) { if (want('whatsapp')) suggest(a, 'whatsapp', DETAIL.whatsapp); }
     else if (isShortVideo(a) && stills.has(base(a))) { if (want('short_video')) suggest(a, 'short_video', DETAIL.motion); }
     else if (isShortVideo(a)) { if (want('short_video')) await perAsset(a, async () => { if (await faceless(a)) suggest(a, 'short_video', DETAIL.short_video); }); }
