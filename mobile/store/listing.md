@@ -40,7 +40,7 @@ Your photos stay on your server
 Your photos and decisions go only to the Declutter server you sign in to, which runs next to your own Immich server. You sign in with your Immich account, and Declutter can only read your photos, move them to the trash, and delete them for good when you empty the bin.
 
 Requirements
-Declutter needs a Declutter server running alongside Immich. It does not work with cloud photo services. To see how it works first, tap "Try with sample photos" on the sign-in screen: no server or account needed.
+Declutter needs a Declutter server running alongside Immich: it's free and open source, and runs as one more container in Immich's Docker Compose setup. Instructions: https://github.com/smitvalture/declutter-for-immich. It does not work with cloud photo services. To see how it works first, tap "Try with sample photos" on the sign-in screen: no server or account needed.
 
 Declutter is an independent project and is not affiliated with Immich.
 
