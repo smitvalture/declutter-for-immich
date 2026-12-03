@@ -10,7 +10,6 @@ import { scheduleTimes, setScheduleTimes, type Meta } from './schedule.ts';
 import { ImmichError, type Asset, type Immich, type MediaKind } from './immich.ts';
 import { LEARNABLE, SCANNABLE, detailsOf, type ScanProgress } from './flagger.ts';
 import { progress } from './progress.ts';
-import { isAction, readStatus, request } from './backup.ts';
 import { clampNegativeTfdt, LIGHT_FILE, type Jellyfin } from './jellyfin.ts';
 
 export type Card = {
@@ -34,9 +33,9 @@ const STATUS_FOR: Record<Action, string> = { delete: 'deleted', keep: 'kept', la
 
 export type ScanStatus = { running: ScanProgress | null; last: { added: number; skippedBusy: boolean; finishedAt: string; error?: string } | null };
 
-export function createHandler({ store, immich, flag, staticDir, tz = 'Asia/Kolkata', push, controlDir, jellyfin, scanStatus, isAdmin = true, server = store }: {
-  store: Store; immich: Immich; flag: Flag; staticDir: string; tz?: string; push?: { publicKey: string; send: Send }; controlDir?: string;
-  isAdmin?: boolean; // only the admin runs the backup and sets the scan/reminder times
+export function createHandler({ store, immich, flag, staticDir, tz = 'Asia/Kolkata', push, jellyfin, scanStatus, isAdmin = true, server = store }: {
+  store: Store; immich: Immich; flag: Flag; staticDir: string; tz?: string; push?: { publicKey: string; send: Send };
+  isAdmin?: boolean; // only the admin sets the scan/reminder times and turns people on and off
   server?: Meta; // where the server-wide times live (accounts), else this person's store
   scanStatus?: () => ScanStatus; // the running scan's progress (polled by Scan now), or how the last one ended
   jellyfin?: Pick<Jellyfin, 'itemFor' | 'hls'>; // light video (live 720p); off without it
@@ -280,17 +279,9 @@ export function createHandler({ store, immich, flag, staticDir, tz = 'Asia/Kolka
       if (!/^\d+$/.test(seq)) throw new HttpError(400, 'seq must be a whole number, 0 or more');
       return send(res, 200, { ...store.newCardsAfter(Number(seq)), upTo: store.maxSeq() });
     }
-    if (!isAdmin && (p === '/api/backup' || (req.method === 'POST' && p === '/api/settings'))) throw new HttpError(403, 'Only the admin can do that');
-    if (controlDir && req.method === 'GET' && p === '/api/backup') return send(res, 200, readStatus(controlDir));
-    if (controlDir && req.method === 'POST' && p === '/api/backup') {
-      const { action } = await readJson(req);
-      if (!isAction(action)) throw new HttpError(400, 'action must be start, stop, delete or refresh');
-      if (action === 'delete' && readStatus(controlDir).state === 'running') throw new HttpError(409, 'Stop the backup before deleting it');
-      request(controlDir, action);
-      return send(res, 200, readStatus(controlDir));
-    }
-    // features: what this server has set up, so the apps show Backup and the Light/Original choice only where they work.
-    const features = { backup: !!controlDir, lightVideo: !!jellyfin };
+    if (!isAdmin && req.method === 'POST' && p === '/api/settings') throw new HttpError(403, 'Only the admin can do that');
+    // features: what this server has set up, so the apps show the Light/Original choice only where it works.
+    const features = { lightVideo: !!jellyfin };
     if (req.method === 'GET' && p === '/api/settings') return send(res, 200, { ...scheduleTimes(server), features });
     if (req.method === 'POST' && p === '/api/settings') {
       try { return send(res, 200, { ...setScheduleTimes(server, await readJson(req)), features }); }

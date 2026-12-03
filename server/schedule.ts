@@ -20,7 +20,7 @@ export function shouldRunAt(clock: Clock, at: string, lastRunDate: string | null
 // When the daily scan and the reminder run — changeable on the Progress page, kept in the store.
 export type Times = { scanAt: string; remindAt: string };
 /** What GET /api/settings answers: the times, and what this server has set up (absent from older servers). */
-export type Settings = Times & { features?: { backup: boolean; lightVideo: boolean } };
+export type Settings = Times & { features?: { lightVideo: boolean } };
 const DEFAULTS: Times = { scanAt: '04:00', remindAt: '09:00' };
 const HHMM = /^([01]\d|2[0-3]):[0-5]\d$/;
 

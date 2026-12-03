@@ -21,7 +21,6 @@ async function setup() {
   const storeOf = (a: Account) => stores.get(a.id) ?? stores.set(a.id, openStore(':memory:')).get(a.id)!;
   const staticDir = mkdtempSync(join(tmpdir(), 'ui-'));
   writeFileSync(join(staticDir, 'index.html'), '<!doctype html>app');
-  const controlDir = mkdtempSync(join(tmpdir(), 'ctl-'));
   const keys: string[] = [], loggedOut: string[] = [];
   let logins = 0;
   const app = createApp({
@@ -39,7 +38,7 @@ async function setup() {
     },
     keyWorks: async (key) => key !== 'revoked',
     dbFileFor: (id, isAdmin) => (isAdmin && !accounts.all().length ? '/data/declutter.db' : `/data/users/${id}.db`),
-    handlerFor: (a) => createHandler({ store: storeOf(a), immich: {} as Immich, staticDir, controlDir, isAdmin: a.isAdmin,
+    handlerFor: (a) => createHandler({ store: storeOf(a), immich: {} as Immich, staticDir, isAdmin: a.isAdmin,
       flag: async () => ({ skippedBusy: false, added: 0 }) }),
     people: () => accounts.all().map((a) => ({ id: a.id, name: a.name, enabled: a.enabled, isAdmin: a.isAdmin, ...storeOf(a).stats() })),
   });
@@ -130,17 +129,14 @@ test('a new person waits until the admin turns them on; then sees only their own
   t.close();
 });
 
-test('only the admin changes scan times, runs the backup, or turns people on and off', async () => {
+test('only the admin changes scan times or turns people on and off', async () => {
   const t = await setup();
   const smit = (await t.signIn('smit@x', 'pw1')).cookie;
   const bea = (await t.signIn('bea@x', 'pw2')).cookie;
   t.accounts.setEnabled('u2', true);
   assert.equal((await t.req('/api/settings', { cookie: bea })).status, 200, 'she can see the times');
   assert.equal((await t.req('/api/settings', { cookie: bea, body: { scanAt: '05:00' } })).status, 403);
-  assert.equal((await t.req('/api/backup', { cookie: bea })).status, 403);
-  assert.equal((await t.req('/api/backup', { cookie: bea, body: { action: 'start' } })).status, 403);
   assert.equal((await t.req('/api/settings', { cookie: smit, body: { scanAt: '05:00' } })).status, 200);
-  assert.equal((await t.req('/api/backup', { cookie: smit })).status, 200);
   assert.equal((await t.req('/api/admin/people/u1', { cookie: smit, body: { enabled: false } })).status, 400, 'can’t lock yourself out');
   assert.equal((await t.req('/api/admin/people/u2', { cookie: smit, body: { enabled: 'yes' } })).status, 400);
   assert.equal((await t.req('/api/admin/people/u2', { cookie: smit, body: { enabled: false } })).status, 200);

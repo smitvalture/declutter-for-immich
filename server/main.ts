@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { fileURLToPath } from 'node:url';
-import { existsSync, mkdirSync } from 'node:fs';
+import { mkdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { adoptServerMeta, openAccounts, revalidate, type Account } from './accounts.ts';
 import { createApp } from './auth.ts';
@@ -32,8 +32,6 @@ const dbFileFor = (id: string, isAdmin: boolean) => {
 const keys = vapidKeys(accounts);
 const push = { publicKey: keys.publicKey, send: makeSender(keys) };
 const staticDir = fileURLToPath(new URL('../web/dist/', import.meta.url));
-// Backup control only where its folder is mounted (deploy/backup on the author's Mac); off everywhere else.
-const controlDir = existsSync(cfg.controlDir) ? cfg.controlDir : undefined;
 const jellyfin = cfg.jellyfinKey
   ? createJellyfin({ baseUrl: cfg.jellyfinUrl, apiKey: cfg.jellyfinKey, immichRoot: cfg.immichRoot, hostRoot: cfg.hostMediaRoot })
   : undefined;
@@ -48,7 +46,7 @@ function runtime(a: Account): Runtime {
     const r = rt;
     r.key = a.apiKey; r.isAdmin = a.isAdmin;
     r.immich = { ...createImmich({ baseUrl: cfg.immichUrl, apiKey: a.apiKey, ownerId: a.id }), queuesBusy: adminImmich.queuesBusy };
-    r.handler = createHandler({ store: r.store, immich: r.immich, flag: (o) => flag(r, o), staticDir, tz: cfg.tz, push, controlDir,
+    r.handler = createHandler({ store: r.store, immich: r.immich, flag: (o) => flag(r, o), staticDir, tz: cfg.tz, push,
       jellyfin, scanStatus: () => r.scan, isAdmin: a.isAdmin, server: accounts });
   }
   return rt;

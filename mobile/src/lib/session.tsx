@@ -67,7 +67,7 @@ export function SessionProvider({ children }: { children: ReactNode }) {
       res = await fetchWithin(fetch, `${address}/api/login`, { method: 'POST', headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ email: email.trim(), password, client: 'app' }) }, TIMEOUT_MS);
     } catch {
-      throw new ApiError(0, 'Can’t reach that address. Is Tailscale on?');
+      throw new ApiError(0, 'Can’t reach that address. Is your VPN or Tailscale on?');
     }
     const body = await res.json().catch(() => ({}));
     if (res.status === 502) throw new ApiError(502, 'Can’t reach Immich right now. Try again in a moment.');

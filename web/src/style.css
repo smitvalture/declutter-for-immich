@@ -372,31 +372,6 @@ h1, h2, p { margin: 0; }
 .divider { height: 1px; background: var(--outline-variant); margin: 2px 0; }
 .manual { display: flex; flex-wrap: wrap; gap: 8px; }
 
-/* Backup card (Material 3): status chip, linear progress indicator, actions */
-.backup-card { background: var(--surface-low); border-radius: var(--radius-card); padding: 16px; display: grid; gap: 12px; }
-.backup-head { display: flex; align-items: center; gap: 14px; }
-.backup-icon { width: 44px; height: 44px; border-radius: 14px; display: grid; place-items: center; flex: none;
-  background: var(--primary-container); color: var(--on-primary-container); }
-.backup-titles { flex: 1; min-width: 0; display: grid; }
-.backup-titles strong { font-size: 18px; font-weight: 500; }
-.backup-titles span { color: var(--on-surface-variant); font-size: 14px; }
-.status-chip { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 12px; border-radius: 8px; font-size: 13px; font-weight: 500;
-  border: 1px solid var(--outline-variant); color: var(--on-surface-variant); white-space: nowrap; }
-.status-active { background: var(--secondary-container); color: var(--on-secondary-container); border-color: transparent; }
-.status-ok { color: var(--primary); border-color: color-mix(in srgb, var(--primary) 40%, transparent); }
-.status-error { background: var(--error-container); color: var(--on-error-container); border-color: transparent; }
-.chip-dot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; animation: chip-pulse 1.4s var(--ease) infinite; }
-@keyframes chip-pulse { 50% { opacity: .35; } }
-.backup-progress { display: grid; gap: 8px; }
-.lp-track { position: relative; height: 8px; border-radius: 4px; background: var(--secondary-container); overflow: hidden; }
-.lp-active { position: absolute; inset: 0 auto 0 0; border-radius: 4px; background: var(--primary); transition: width .6s var(--ease); }
-.lp-indeterminate .lp-active { width: 35%; animation: lp-slide 1.6s var(--ease) infinite; }
-@keyframes lp-slide { from { left: -35%; } to { left: 100%; } }
-.backup-detail { font-size: 15px; color: var(--on-surface); font-variant-numeric: tabular-nums; }
-.backup-hint { color: var(--on-surface-variant); font-size: 15px; }
-.backup-warn { color: var(--error); }
-.backup-storage { color: var(--on-surface-variant); font-size: 14px; }
-.backup-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .text-danger { color: var(--error); }
 .text-danger:active:not(:disabled) { background: color-mix(in srgb, var(--error) 14%, transparent); }
 .sheet-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }

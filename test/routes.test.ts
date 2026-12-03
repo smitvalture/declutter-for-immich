@@ -771,9 +771,9 @@ test('F3: settings API reads and saves the scan and reminder times; the reminder
   const store = openStore(':memory:');
   const sent: string[] = [];
   const app = await serve(store, fakeImmich().immich, undefined, undefined, { publicKey: 'PUB', send: async (_s, p) => { sent.push(JSON.parse(p).body); } });
-  assert.deepEqual(await (await fetch(`${app.base}/api/settings`)).json(), { scanAt: '04:00', remindAt: '09:00', features: { backup: false, lightVideo: false } });
+  assert.deepEqual(await (await fetch(`${app.base}/api/settings`)).json(), { scanAt: '04:00', remindAt: '09:00', features: { lightVideo: false } });
   let r = await app.post('/api/settings', { remindAt: '21:00' });
-  assert.deepEqual([r.status, await r.json()], [200, { scanAt: '04:00', remindAt: '21:00', features: { backup: false, lightVideo: false } }]);
+  assert.deepEqual([r.status, await r.json()], [200, { scanAt: '04:00', remindAt: '21:00', features: { lightVideo: false } }]);
   r = await app.post('/api/settings', { scanAt: 'noon' });
   assert.equal(r.status, 400);
   await app.post('/api/push/subscribe', { subscription: { endpoint: 'https://fcm.googleapis.com/y', keys: { p256dh: 'p', auth: 'a' } } });
@@ -817,24 +817,6 @@ test('B8: videos flagged before durations were recorded get theirs filled in onc
   assert.equal(card.duration, 2700);
   assert.equal(store.nextPending(1)[0].duration, 2700); // stored: not looked up again
   app.close();
-});
-
-test('backup API: status, start, bad action, no delete while running', async () => {
-  const { mkdtempSync, readFileSync, writeFileSync } = await import('node:fs');
-  const control = mkdtempSync(join(tmpdir(), 'control-'));
-  const server: Server = createServer(createHandler({ store: openStore(':memory:'), immich: fakeImmich().immich, flag: async () => ({}), staticDir: control, controlDir: control }));
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  server.unref();
-  const base = `http://127.0.0.1:${(server.address() as any).port}`;
-  const post = (body: object) => fetch(base + '/api/backup', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
-  assert.deepEqual(await (await fetch(base + '/api/backup')).json(), { state: 'idle', drive: null });
-  assert.deepEqual((await (await fetch(base + '/api/settings')).json()).features, { backup: true, lightVideo: false }, 'the apps show Backup');
-  assert.equal((await post({ action: 'start' })).status, 200);
-  assert.equal(readFileSync(join(control, 'request'), 'utf8'), 'start');
-  assert.equal((await post({ action: 'format' })).status, 400);
-  writeFileSync(join(control, 'status.json'), JSON.stringify({ state: 'running', drive: null }));
-  assert.equal((await post({ action: 'delete' })).status, 409);
-  server.closeAllConnections(); server.close();
 });
 
 // Light video: Jellyfin's live 720p stream, proxied so the Jellyfin key stays on the server.

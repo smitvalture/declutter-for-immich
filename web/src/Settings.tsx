@@ -4,7 +4,6 @@ import { readReminder, turnOff, turnOn, type Reminder } from './push.ts';
 import { sendText, timeToSave } from '../../shared/reminder.ts';
 import { Icon } from './Icon.tsx';
 import { Snackbar } from './Snackbar.tsx';
-import { Backup } from './Backup.tsx';
 import { useScan } from './scan.ts';
 import { scanRow } from '../../shared/scan.ts';
 import type { ScanLog } from '../../server/db.ts';
@@ -13,7 +12,7 @@ import { fmtTime, type Settings as ServerSettings, type Times } from '../../serv
 import type { Person } from '../../server/auth.ts';
 import { signOut, type Me } from './Gate.tsx';
 
-/** Everything that isn't a result: your account, reminders, scanning, and (admin) people and the backup. */
+/** Everything that isn't a result: your account, reminders, scanning, and (admin) people. */
 export function Settings({ me, titleOf, onClose }: { me: Me; titleOf: (reason: string) => string; onClose: () => void }) {
   const [error, setError] = useState('');
   const [working, setWorking] = useState(false);
@@ -161,7 +160,6 @@ export function Settings({ me, titleOf, onClose }: { me: Me; titleOf: (reason: s
           </>
         )}
 
-        {me.isAdmin && times.features?.backup && <><h3 className="section-title">Backup</h3><Backup /></>}
       </div>
     </section>
   );

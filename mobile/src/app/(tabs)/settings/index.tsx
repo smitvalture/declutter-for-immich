@@ -15,7 +15,6 @@ import { fmtBytes } from '../../../../../shared/queue.ts';
 import { fmtTime } from '../../../../../shared/reminder.ts';
 import { scanRow } from '../../../../../shared/scan.ts';
 import { ScanNow, ScanProgressView } from '@/components/scan-now';
-import { BackupCard } from '@/components/settings/backup-card';
 import { TimeRow } from '@/components/settings/time-row';
 import { aboutLines, buildExpiry } from '@/lib/build-core';
 import { prefs } from '@/lib/prefs';
@@ -53,7 +52,7 @@ const Toggle = ({ value, onChange, label }: { value: boolean; onChange: (v: bool
   <Host matchContents><Switch value={value} onValueChange={onChange} testID={label} /></Host>
 );
 
-/** Everything that isn't a result: your account, reminders, videos, scanning, and (admin) people and the backup. */
+/** Everything that isn't a result: your account, reminders, videos, scanning, and (admin) people. */
 export default function SettingsScreen() {
   const { me, server, api, signOut } = useSession();
   const demo = server === DEMO_SERVER;
@@ -179,8 +178,6 @@ export default function SettingsScreen() {
           ))}
         </Section>
       )}
-
-      {admin && t.features?.backup && <Section title="Backup"><BackupCard /></Section>}
 
       <About />
     </ScrollView>

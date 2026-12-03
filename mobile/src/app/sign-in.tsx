@@ -10,7 +10,7 @@ import { useSession } from '@/lib/session';
 const mark = require('@/assets/images/mark.png'); // the app icon's photo-and-tick mark, 4:5, transparent
 
 type Check = { url: string; result: 'checking' | 'ok' | 'not-declutter' | 'unreachable' };
-const SERVER_PROBLEM = { 'not-declutter': 'That address isn’t a Declutter server.', unreachable: 'Can’t reach that address. Is Tailscale on?' };
+const SERVER_PROBLEM = { 'not-declutter': 'That address isn’t a Declutter server.', unreachable: 'Can’t reach that address. Is your VPN or Tailscale on?' };
 
 /** The form both looks share. The server is checked as soon as you leave its field, so "Connected" shows before you type a password. */
 function useSignInForm() {
@@ -130,7 +130,7 @@ function GlassSignIn({ form }: { form: Form }) {
             <RNText style={{ color: '#06210f', fontSize: 17, fontWeight: '600' }}>{form.busy ? 'Signing in…' : 'Sign in'}</RNText>
           </Pressable>
           <RNText style={{ color: 'rgba(235,235,245,0.6)', fontSize: 13, lineHeight: 18, textAlign: 'center', marginHorizontal: 8 }}>
-            Your phone needs Tailscale on. The address is saved, so you only type it once.
+            Your phone needs to reach your server, for example with Tailscale or a VPN. The address is saved, so you only type it once.
           </RNText>
           <Pressable onPress={form.tryDemo} accessibilityRole="button" hitSlop={8} style={{ alignSelf: 'center', paddingVertical: 6 }}>
             <RNText style={{ color: '#7fd39d', fontSize: 15, fontWeight: '600' }}>No server? Try with sample photos</RNText>

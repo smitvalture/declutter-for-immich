@@ -38,7 +38,7 @@ export function createApi({ server, token, fetch = server === DEMO_SERVER ? crea
     try {
       res = await fetchWithin(fetch, `${server}${path}`, { ...init, headers: { accept: 'application/json', authorization: `Bearer ${token}`, ...(init.headers as Record<string, string>) } }, ms);
     } catch {
-      throw new ApiError(0, 'Can’t reach Declutter. Check that Tailscale is on.');
+      throw new ApiError(0, 'Can’t reach Declutter. Check that your VPN or Tailscale is on.');
     }
     if (res.status === 401) {
       if (!signedOut) { signedOut = true; onSignedOut(); }

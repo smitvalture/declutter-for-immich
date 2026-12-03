@@ -111,16 +111,11 @@ Open the address in a browser for the web app, or type it into the app's sign-in
 | `DECLUTTER_HOST` | | The one extra Host name accepted, besides localhost and Tailscale names |
 | `JELLYFIN_URL`, `JELLYFIN_API_KEY` | off without a key | Optional light 720p video through Jellyfin (below) |
 | `IMMICH_MEDIA_ROOT`, `HOST_MEDIA_ROOT` | `/data/`, empty | Map Immich's file paths to the paths Jellyfin sees |
-| `BACKUP_CONTROL_DIR` | `/control` | Backup control, on only if this folder exists (below) |
 
 **Light video (optional):** big videos can stream as a 720p version, which helps away from home. It needs a Jellyfin
 server with Immich's library added as a read-only library. Set `JELLYFIN_API_KEY`, and set `HOST_MEDIA_ROOT` to where
 Jellyfin sees the files that Immich sees under `IMMICH_MEDIA_ROOT`. Without it, videos play from Immich as they are,
 and the app's video quality choice is hidden.
-
-**Backup control:** the author's setup lets the admin start a backup of the photo drive from the Progress tab, through
-a folder shared with a script on the host. It's hidden unless `BACKUP_CONTROL_DIR` exists in the container, so you
-can ignore it.
 
 ## Apps
 

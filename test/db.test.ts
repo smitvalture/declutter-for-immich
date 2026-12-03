@@ -15,7 +15,7 @@ const s = (assetId: string, batchDate = '2026-11-24', sizeBytes = 1000) => ({
 test('config defaults', () => {
   assert.deepEqual(loadConfig({}), {
     immichUrl: 'http://immich-server:2283/api', apiKeyFile: '/run/secrets/immich_api_key',
-    dbPath: '/data/declutter.db', accountsDb: '/data/accounts.db', port: 4747, dailyCap: 30, tz: 'UTC', controlDir: '/control',
+    dbPath: '/data/declutter.db', accountsDb: '/data/accounts.db', port: 4747, dailyCap: 30, tz: 'UTC',
     jellyfinUrl: 'http://host.docker.internal:8096', jellyfinKey: '', immichRoot: '/data/', hostMediaRoot: '',
   });
   assert.equal(loadConfig({ JELLYFIN_API_KEY: ' k \n' }).jellyfinKey, 'k', 'key trimmed');
