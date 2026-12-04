@@ -12,7 +12,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends python3 python3
   && /opt/eyes/venv/bin/pip uninstall -y opencv-contrib-python \
   && /opt/eyes/venv/bin/pip install --no-cache-dir opencv-python-headless==5.1.0.95
 ADD --checksum=sha256:64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff \
-  https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/latest/face_landmarker.task /opt/eyes/face_landmarker.task
+  https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task /opt/eyes/face_landmarker.task
 RUN chmod 644 /opt/eyes/face_landmarker.task
 ENV EYES_PYTHON=/opt/eyes/venv/bin/python EYES_MODEL=/opt/eyes/face_landmarker.task
 COPY package.json package-lock.json ./

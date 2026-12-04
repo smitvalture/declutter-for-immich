@@ -19,16 +19,23 @@ export function startEyes(o: { cmd?: string[]; timeoutMs?: number } = {}): Eyes 
   let queue: Promise<unknown> = Promise.resolve();
 
   const answer = (line: string | null) => { const w = waiting; waiting = null; w?.(line); };
-  const fail = () => { dead = true; child?.kill(); answer(null); };
+  const fail = (why: string) => {
+    if (!dead) console.warn(`eye check off for this scan (bursts go by sharpness): ${why}`);
+    dead = true; child?.kill(); answer(null);
+  };
   const ask = (req: string) => new Promise<string | null>((resolve) => {
     if (!child) {
-      child = spawn(cmd[0], cmd.slice(1), { stdio: ['pipe', 'pipe', 'inherit'] });
-      child.on('error', fail);
-      child.on('exit', fail);
-      child.stdin!.on('error', fail); // EPIPE once it has died
+      try {
+        child = spawn(cmd[0], cmd.slice(1), { stdio: ['pipe', 'pipe', 'inherit'] });
+      } catch (e) {
+        fail(String(e)); return resolve(null);
+      }
+      child.on('error', (e) => fail(e.message));
+      child.on('exit', (code) => fail(`helper exited (${code})`));
+      child.stdin!.on('error', () => fail('helper stopped reading')); // EPIPE once it has died
       createInterface({ input: child.stdout! }).on('line', answer);
     }
-    const t = setTimeout(fail, timeoutMs);
+    const t = setTimeout(() => fail(`no answer in ${timeoutMs / 1000} s`), timeoutMs);
     waiting = (line) => { clearTimeout(t); resolve(line); };
     child.stdin!.write(req + '\n');
   });
@@ -44,7 +51,7 @@ export function startEyes(o: { cmd?: string[]; timeoutMs?: number } = {}): Eyes 
           const r = JSON.parse(line);
           if (Number.isInteger(r?.closed)) return r.closed as number;
         } catch { /* garbage: fail below */ }
-        fail();
+        fail(`bad reply: ${line.slice(0, 200)}`);
         return null;
       });
       queue = p;

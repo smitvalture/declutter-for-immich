@@ -37,6 +37,27 @@ test('eyes: exit, garbage, an error reply or a hang all give null, and later cal
   }
 });
 
+test('eyes: a command that cannot even be spawned gives null, every time', async () => {
+  const e = startEyes({ cmd: [''] });
+  assert.equal(await e.closedEyes(Buffer.from('x'), [face]), null);
+  assert.equal(await e.closedEyes(Buffer.from('x'), [face]), null);
+  e.stop();
+});
+
+test('eyes: a failure says so once in the log; stopping does not', async (t) => {
+  const warn = t.mock.method(console, 'warn', () => {});
+  const e = fake(`process.stdin.on('data', () => console.log('nope'))`);
+  await e.closedEyes(Buffer.from('x'), [face]);
+  await e.closedEyes(Buffer.from('x'), [face]);
+  e.stop();
+  assert.equal(warn.mock.callCount(), 1);
+  const ok = fake(`process.stdin.on('data', () => console.log(JSON.stringify({ closed: 0 })))`);
+  await ok.closedEyes(Buffer.from('x'), [face]);
+  ok.stop();
+  await new Promise((r) => setTimeout(r, 100)); // let the exit after stop() arrive
+  assert.equal(warn.mock.callCount(), 1);
+});
+
 test('eyes: a missing program gives null', async () => {
   const e = startEyes({ cmd: ['/nonexistent/python3', 'x.py'] });
   assert.equal(await e.closedEyes(Buffer.from('x'), [face]), null);

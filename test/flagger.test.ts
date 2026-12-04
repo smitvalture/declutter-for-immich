@@ -315,6 +315,10 @@ test('no eye reading (null) falls back to sharpness, and nothing is saved for it
   assert.equal(store.shotScore('s1')?.closed, null);
 });
 
+test('if any shot in a burst has no eye reading, the whole burst goes by sharpness', async () => {
+  assert.deepEqual(await kept(burstOf([[9, 1], [2, null]])), ['s0']);
+});
+
 test('a saved closed count is reused, unless asked to rescore', async () => {
   const assets = burstOf([[9, 1], [5, 0]]);
   let asked = 0;

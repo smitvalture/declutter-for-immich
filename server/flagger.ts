@@ -339,10 +339,12 @@ export async function runFlagging(o: FlagOptions): Promise<FlagResult> {
     report(7, gi, found.length);
     const members = ids.map((id) => byId.get(id)!).filter((a) => !unusable(a));
     if (members.length < 2 || !members.some((a) => newShots.has(a.id))) continue;
-    // Fewest faces with closed eyes wins (no reading counts as none), then the sharpest.
-    const scores = new Map<string, { closed: number; sharp: number }>();
-    for (const a of members) await perAsset(a, async () => { scores.set(a.id, { closed: (await closedOf(a)) ?? 0, sharp: await bestOf(a) }); });
-    const rank = (a: Asset) => scores.get(a.id) ?? { closed: Infinity, sharp: 0 };
+    // Fewest faces with closed eyes wins, then the sharpest. Eyes count only when every shot has a reading
+    // (a failed check isn't "eyes open"); otherwise the burst goes by sharpness alone.
+    const scores = new Map<string, { closed: number | null; sharp: number }>();
+    for (const a of members) await perAsset(a, async () => { scores.set(a.id, { closed: await closedOf(a), sharp: await bestOf(a) }); });
+    const byEyes = members.every((a) => scores.get(a.id)?.closed != null);
+    const rank = (a: Asset) => { const s = scores.get(a.id); return { closed: byEyes ? s!.closed! : 0, sharp: s?.sharp ?? 0 }; };
     const best = members.reduce((b, a) => {
       const x = rank(a), y = rank(b);
       return x.closed < y.closed || (x.closed === y.closed && x.sharp > y.sharp) ? a : b;
