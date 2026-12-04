@@ -4,7 +4,7 @@ import { openStore } from '../server/db.ts';
 import { runFlagging, detailsOf, addNewPhotos } from '../server/flagger.ts';
 import { ImmichError, type Asset, type DuplicateGroup, type Immich } from '../server/immich.ts';
 
-type FakeAsset = Asset & { accident?: { kind: 'flat'; score: number } | null; inAlbum?: boolean; faces?: number; sharpness?: number; brightness?: number; ocr?: string[]; hash?: bigint; bestScore?: number };
+type FakeAsset = Asset & { accident?: { kind: 'flat'; score: number } | null; inAlbum?: boolean; faces?: number; sharpness?: number; brightness?: number; ocr?: string[]; hash?: bigint; bestScore?: number; closed?: number | null };
 const A = (id: string, o: Partial<FakeAsset> = {}): FakeAsset => ({
   id, type: 'IMAGE', originalFileName: `IMG_${id}.jpg`, isFavorite: false, isTrashed: false,
   exifInfo: { make: 'samsung', fileSizeInByte: 100 }, sharpness: 10, brightness: 120, ...o,
@@ -34,6 +34,7 @@ const run = (immich: Immich, assets: FakeAsset[], o: Partial<Parameters<typeof r
   return runFlagging({ store, immich, cap: 30, today: '2026-11-24', now: new Date('2026-11-24T00:00:00Z'), measure: measure(assets),
     hashOf: async (a) => assets.find((x) => x.id === a.id)?.hash ?? BigInt('0x' + a.id.padEnd(16, 'f').slice(0, 16).replace(/[^0-9a-f]/g, 'f')),
     bestOf: async (a) => assets.find((x) => x.id === a.id)?.bestScore ?? 1,
+    closedOf: async (a) => assets.find((x) => x.id === a.id)?.closed ?? null,
     accidentalOf: async (a) => assets.find((x) => x.id === a.id)?.accident ?? null, ...o }).then((r) => ({ r, store }));
 };
 const reasons = (store: ReturnType<typeof openStore>) =>
@@ -293,6 +294,37 @@ test('burst shots scored once are not scored again (left over by the cap), unles
   assert.deepEqual(r.candidates.map((c) => [c.assetId, c.best]), [['b1', false], ['b2', true]]);
   await run(fakeImmich({ assets }), assets, { store, dryRun: true, rescore: true, ...counting });
   assert.deepEqual([hashes, bests], [4, 4]);
+});
+
+const burstOf = (shots: [number, number | null][]) =>
+  shots.map(([bestScore, closed], i) => A(`s${i}`, { localDateTime: T(i * 2), hash: H(BigInt(i)), bestScore, closed }));
+const kept = async (assets: FakeAsset[], o: Partial<Parameters<typeof runFlagging>[0]> = {}) =>
+  (await run(fakeImmich({ assets }), assets, { dryRun: true, ...o })).r.candidates.filter((c) => c.best).map((c) => c.assetId);
+
+test("bursts keep the shot with everyone's eyes open, even if another is sharper", async () => {
+  assert.deepEqual(await kept(burstOf([[9, 1], [5, 0]])), ['s1']);
+});
+
+test('when everyone blinked somewhere, the fewest closed eyes wins, then sharpness', async () => {
+  assert.deepEqual(await kept(burstOf([[9, 2], [3, 1], [6, 1]])), ['s2']);
+});
+
+test('no eye reading (null) falls back to sharpness, and nothing is saved for it', async () => {
+  const store = openStore(':memory:');
+  assert.deepEqual(await kept(burstOf([[3, null], [9, null], [6, null]]), { store }), ['s1']);
+  assert.equal(store.shotScore('s1')?.closed, null);
+});
+
+test('a saved closed count is reused, unless asked to rescore', async () => {
+  const assets = burstOf([[9, 1], [5, 0]]);
+  let asked = 0;
+  const closedOf = async (a: Asset) => { asked++; return assets.find((x) => x.id === a.id)!.closed!; };
+  const store = openStore(':memory:');
+  assert.deepEqual(await kept(assets, { store, closedOf }), ['s1']);
+  assert.deepEqual(await kept(assets, { store, closedOf }), ['s1']);
+  assert.equal(asked, 2);
+  await kept(assets, { store, closedOf, rescore: true });
+  assert.equal(asked, 4);
 });
 
 test('old receipts: screenshot older than 6 months whose text matches; relabels a pending screenshot', async () => {

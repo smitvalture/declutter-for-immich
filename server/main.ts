@@ -9,6 +9,7 @@ import { openStore, type Reason, type Store } from './db.ts';
 import { createImmich, createImmichAuth, type Immich } from './immich.ts';
 import { createJellyfin } from './jellyfin.ts';
 import { addNewPhotos, runFlagging } from './flagger.ts';
+import { startEyes } from './eyes.ts';
 import { createHandler, type ScanStatus } from './routes.ts';
 import { localClock, scheduleTimes, shouldRunAt } from './schedule.ts';
 import { makeSender, sendNudge, vapidKeys } from './push.ts';
@@ -61,8 +62,9 @@ async function flag(rt: Runtime, opts: { uncapped?: boolean; dryRun?: boolean; o
   const log = (r: { found: number; added: number; byReason: Record<string, number>; skippedBusy: boolean }, error: string | null = null) => {
     if (!opts.dryRun) store.logScan({ startedAt, finishedAt: new Date().toISOString(), trigger, only: opts.only ?? null, ...r, error });
   };
+  const eyes = startEyes(); // the helper only starts if a burst needs judging
   try {
-    const r = await runFlagging({ store, immich, cap: cfg.dailyCap, today: localClock(new Date(), cfg.tz).date, ...opts,
+    const r = await runFlagging({ store, immich, cap: cfg.dailyCap, today: localClock(new Date(), cfg.tz).date, ...opts, eyes,
       onProgress: (p) => { scan.running = p; } });
     console.log(`flagging: busy=${r.skippedBusy} candidates=${r.candidates.length} added=${r.added}`, opts);
     scan.last = { added: r.added, skippedBusy: r.skippedBusy, finishedAt: new Date().toISOString() };
@@ -73,6 +75,7 @@ async function flag(rt: Runtime, opts: { uncapped?: boolean; dryRun?: boolean; o
     log({ found: 0, added: 0, byReason: {}, skippedBusy: false }, scan.last.error!);
     throw e;
   } finally {
+    eyes.stop();
     rt.running = false;
     scan.running = null;
   }

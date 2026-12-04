@@ -17,7 +17,7 @@ export const fmtLength = (ms?: number | null) => {
 };
 
 export const why = (reason: string, total: number, card?: Card): string => ({
-  burst: `${total} shots taken seconds apart. The sharpest is marked to keep; tap any shot to change.`,
+  burst: `${total} shots taken seconds apart. The shot with everyone's eyes open (then the sharpest) is marked to keep; tap any shot to change.`,
   big_video: card ? `${fmtBytes(card.sizeBytes ?? 0)}${card.duration ? `, ${fmtLength(card.duration)} long` : ''}.` : '',
   old_receipt: 'An old receipt, ticket or one-time code.',
   duplicate: `One of ${total} near-identical shots. The best one stays in your library.`,

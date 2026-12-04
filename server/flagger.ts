@@ -1,5 +1,6 @@
 import type { NewSuggestion, Pass, Reason, Store } from './db.ts';
 import { ImmichError, type Asset, type Immich } from './immich.ts';
+import type { Eyes } from './eyes.ts';
 import {
   BLUR_MAX, DARK_MAX, burstGroups, dHash, previewMetrics, faceSharpness, hamming, isScreenshot, accidentalKind, receiptDue, receiptKind, type ReceiptKind,
   isShortVideo, isWhatsApp, lowDetail, olderThanDays, slowOrUnknownShutter, socialSource, isCollage, isDocumentText,
@@ -20,6 +21,8 @@ export type FlagOptions = {
   measure?: (a: Asset) => Promise<Metrics>; // blur (centre sharpness) + brightness
   hashOf?: (a: Asset) => Promise<bigint>; // burst fingerprint
   bestOf?: (a: Asset) => Promise<number>; // burst winner score (face-aware sharpness)
+  eyes?: Eyes; // counts closed eyes for the burst pick; without it bursts go by sharpness alone
+  closedOf?: (a: Asset) => Promise<number | null>; // faces with closed eyes (null: no reading)
   retryDelayMs?: number; // wait before retrying an asset after an Immich 5xx/timeout
   onProgress?: (p: ScanProgress) => void; // which step the scan is on, and how far through it
   accidentalOf?: (a: Asset) => ReturnType<typeof accidentalKind>; // nothing in the frame
@@ -133,6 +136,8 @@ export async function runFlagging(o: FlagOptions): Promise<FlagResult> {
   const hashFresh = o.hashOf ?? (async (a: Asset) => dHash(Buffer.from(await (await immich.media(a.id, 'thumb')).arrayBuffer())));
   const accidentalOf = o.accidentalOf ?? (async (a: Asset) => accidentalKind(await preview(a)));
   const bestFresh = o.bestOf ?? (async (a: Asset) => faceSharpness(await preview(a), await immich.faces(a.id)));
+  const eyes = o.eyes;
+  const closedFresh = o.closedOf ?? (eyes ? async (a: Asset) => eyes.closedEyes(await preview(a), await immich.faces(a.id)) : async () => null);
   // Burst shots left over by the daily cap come back every scan: reuse their scores (saved even on a dry run).
   // ponytail: an edited photo keeps its old score until a rescore.
   const saved = (a: Asset) => (o.rescore ? undefined : store.shotScore(a.id));
@@ -145,6 +150,13 @@ export async function runFlagging(o: FlagOptions): Promise<FlagResult> {
     const s = saved(a)?.best;
     if (s != null) return s;
     const best = await bestFresh(a); store.saveShotScore(a.id, { best }); return best;
+  };
+  const closedOf = async (a: Asset) => {
+    const s = saved(a)?.closed;
+    if (s != null) return s;
+    const closed = await closedFresh(a);
+    if (closed !== null) store.saveShotScore(a.id, { closed }); // no reading: ask again next scan
+    return closed;
   };
 
   const th = store.thresholds();
@@ -327,9 +339,14 @@ export async function runFlagging(o: FlagOptions): Promise<FlagResult> {
     report(7, gi, found.length);
     const members = ids.map((id) => byId.get(id)!).filter((a) => !unusable(a));
     if (members.length < 2 || !members.some((a) => newShots.has(a.id))) continue;
-    const scores = new Map<string, number>();
-    for (const a of members) await perAsset(a, async () => { scores.set(a.id, await bestOf(a)); });
-    const best = members.reduce((b, a) => ((scores.get(a.id) ?? 0) > (scores.get(b.id) ?? 0) ? a : b));
+    // Fewest faces with closed eyes wins (no reading counts as none), then the sharpest.
+    const scores = new Map<string, { closed: number; sharp: number }>();
+    for (const a of members) await perAsset(a, async () => { scores.set(a.id, { closed: (await closedOf(a)) ?? 0, sharp: await bestOf(a) }); });
+    const rank = (a: Asset) => scores.get(a.id) ?? { closed: Infinity, sharp: 0 };
+    const best = members.reduce((b, a) => {
+      const x = rank(a), y = rank(b);
+      return x.closed < y.closed || (x.closed === y.closed && x.sharp > y.sharp) ? a : b;
+    });
     const dist = Math.max(...ids.map((id) => hamming(hashes.get(ids[0])!, hashes.get(id)!))); // as grouped: from the first shot
     for (const a of members) {
       suggest(a, 'burst', DETAIL.burst, { score: dist, groupId: `burst:${members[0].id}`, best: a === best, inAlbum: !notInAlbum.has(a.id) });

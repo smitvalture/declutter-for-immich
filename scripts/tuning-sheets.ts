@@ -7,6 +7,7 @@ import { loadConfig, readApiKey } from '../server/config.ts';
 import { openStore, type NewSuggestion } from '../server/db.ts';
 import { BIG_VIDEO_MIN, BURST_MAX_DIST, runFlagging } from '../server/flagger.ts';
 import { createImmich } from '../server/immich.ts';
+import { startEyes } from '../server/eyes.ts';
 import { makeSender, message, vapidKeys } from '../server/push.ts';
 import { BLUR_MAX } from '../server/detect.ts';
 import { fmtBytes } from '../shared/queue.ts';
@@ -18,9 +19,9 @@ export function spread<T>(xs: T[], n: number): T[] {
 }
 
 const esc = (s: string) => s.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]!);
-const label: Record<string, (c: NewSuggestion) => string> = {
+const label: Record<string, (c: NewSuggestion, closed?: number | null) => string> = {
   blurry: (c) => `sharpness ${c.score.toFixed(2)}`,
-  burst: (c) => `${c.best ? 'SHARPEST · ' : ''}${c.inAlbum ? 'in album · ' : ''}distance ${c.score}`,
+  burst: (c, closed) => `${c.best ? 'KEEP · ' : ''}${closed != null ? `closed ${closed} · ` : ''}${c.inAlbum ? 'in album · ' : ''}distance ${c.score}`,
   big_video: (c) => fmtBytes(c.sizeBytes),
   dark_video: (c) => `brightness ${c.score.toFixed(1)}`,
   accidental: (c) => `${c.detail} · ${c.score.toFixed(2)}`,
@@ -32,7 +33,8 @@ async function main() {
   const store = openStore(cfg.dbPath);
   const immich = createImmich({ baseUrl: cfg.immichUrl, apiKey: readApiKey(process.env, cfg.apiKeyFile) });
   const started = Date.now();
-  const r = await runFlagging({ store, immich, cap: cfg.dailyCap, today: 'tuning', uncapped: true, dryRun: true });
+  const eyes = startEyes();
+  const r = await runFlagging({ store, immich, cap: cfg.dailyCap, today: 'tuning', uncapped: true, dryRun: true, eyes }).finally(() => eyes.stop());
   if (r.skippedBusy) { console.log('Immich is still busy'); process.exit(2); }
 
   mkdirSync(join(out, 'img'), { recursive: true });
@@ -44,7 +46,7 @@ async function main() {
     return `img/${encodeURIComponent(id)}.jpg`;
   };
   const tile = async (c: NewSuggestion) =>
-    `<figure><img src="${await thumb(c.assetId)}" loading="lazy"><figcaption>${esc(label[c.reason]?.(c) ?? c.reason)}<br>${esc((c.takenAt ?? '').slice(0, 10))}</figcaption></figure>`;
+    `<figure><img src="${await thumb(c.assetId)}" loading="lazy"><figcaption>${esc(label[c.reason]?.(c, store.shotScore(c.assetId)?.closed) ?? c.reason)}<br>${esc((c.takenAt ?? '').slice(0, 10))}</figcaption></figure>`;
 
   let html = `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>Declutter tuning sheets</title>

@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import sharp from 'sharp';
 import { startEyes } from '../server/eyes.ts';
 
-const fake = (js: string) => startEyes({ cmd: [process.execPath, '-e', js], timeoutMs: 300 });
+// Only the hang case waits out its timeout; the rest allow for a slow start under a busy test run.
+const fake = (js: string, timeoutMs = 5000) => startEyes({ cmd: [process.execPath, '-e', js], timeoutMs });
 const face = { x1: 0, y1: 0, x2: 10, y2: 10, w: 100, h: 100 };
 
 test('eyes: a reply line becomes the count', async () => {
@@ -27,7 +28,7 @@ test('eyes: requests queue, one answer each', async () => {
 test('eyes: exit, garbage, an error reply or a hang all give null, and later calls null at once', async () => {
   for (const js of [`process.exit(1)`, `process.stdin.on('data', () => console.log('nope'))`,
     `process.stdin.on('data', () => console.log(JSON.stringify({ error: 'bad' })))`, `setInterval(() => {}, 1000)`]) {
-    const e = fake(js);
+    const e = fake(js, js.startsWith('setInterval') ? 300 : 5000);
     assert.equal(await e.closedEyes(Buffer.from('x'), [face]), null, js);
     const t = Date.now();
     assert.equal(await e.closedEyes(Buffer.from('x'), [face]), null);
