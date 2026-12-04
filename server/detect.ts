@@ -82,7 +82,9 @@ export function slowOrUnknownShutter(a: Asset): boolean {
 }
 
 async function regionSharpness(buf: Buffer, left: number, top: number, width: number, height: number): Promise<number> {
-  return (await sharp(buf).extract({ left, top, width: Math.max(8, width), height: Math.max(8, height) }).stats()).sharpness;
+  // sharp's stats() ignores extract(), so crop to a buffer first.
+  const { data, info } = await sharp(buf).extract({ left, top, width: Math.max(8, width), height: Math.max(8, height) }).raw().toBuffer({ resolveWithObject: true });
+  return (await sharp(data, { raw: { width: info.width, height: info.height, channels: info.channels } }).stats()).sharpness;
 }
 /** Sharpness of the middle 50% of the picture (the subject), ignoring busy edges. */
 export async function centreSharpness(buf: Buffer): Promise<number> {
@@ -103,14 +105,14 @@ export async function previewMetrics(buf: Buffer): Promise<{ sharpness: number; 
 export async function faceSharpness(buf: Buffer, faces: Face[]): Promise<number> {
   if (!faces.length) return centreSharpness(buf);
   const { width = 0, height = 0 } = await sharp(buf).metadata();
-  let best = 0;
+  let best = -1; // a measured 0 (a flat face) is a real answer
   for (const f of faces) {
     const sx = width / f.w, sy = height / f.h;
     const left = Math.max(0, Math.floor(f.x1 * sx)), top = Math.max(0, Math.floor(f.y1 * sy));
     const w = Math.min(width - left, Math.ceil((f.x2 - f.x1) * sx)), h = Math.min(height - top, Math.ceil((f.y2 - f.y1) * sy));
     if (w >= 8 && h >= 8) best = Math.max(best, await regionSharpness(buf, left, top, w, h));
   }
-  return best || centreSharpness(buf);
+  return best >= 0 ? best : centreSharpness(buf);
 }
 
 // Text-bearing junk by kind; the first kind any line matches wins.

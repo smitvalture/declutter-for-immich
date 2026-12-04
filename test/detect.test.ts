@@ -116,6 +116,13 @@ test('face sharpness measures the face box (scaled to the preview), else the cen
   assert.ok(Math.abs((await faceSharpness(crisp, [])) - (await centreSharpness(crisp))) < 1e-9);
 });
 
+test('region sharpness looks only at the region (sharp stats() ignores extract())', async () => {
+  const crisp = await checkerboard(); // 200x200
+  const flatFace = await sharp(crisp).composite([{ input: await sharp({ create: { width: 80, height: 80, channels: 3, background: '#888' } }).png().toBuffer(), left: 0, top: 0 }]).jpeg().toBuffer();
+  const box = { x1: 0, y1: 0, x2: 400, y2: 400, w: 1000, h: 1000 };
+  assert.ok((await faceSharpness(flatFace, [box])) < 0.5, 'a flat face is not sharp, however sharp the rest is');
+});
+
 test('receipt text: payment/OTP words match, greetings do not', () => {
   assert.equal(kindOf(['UPI transaction successful', '₹250 paid to Ramesh']), 'receipt');
   assert.equal(kindOf(['Your OTP is 482913']), 'otp');
@@ -155,11 +162,11 @@ test('flat, detail-free frames are recognised (I1)', () => {
   assert.equal(lowDetail(0x5a5a5a5a5a5a5a5an), false);
 });
 
-test('B11: one decode gives the same sharpness and brightness as the separate measurements', async () => {
+test('B11: one decode gives the whole-frame sharpness and brightness', async () => {
   const { previewMetrics } = await import('../server/detect.ts');
   const img = await sharp(await checkerboard()).composite([{ input: await sharp(await checkerboard()).extract({ left: 50, top: 50, width: 100, height: 100 }).blur(5).toBuffer(), left: 50, top: 50 }]).jpeg().toBuffer();
   const one = await previewMetrics(img);
-  const sharpness = await centreSharpness(img), brightness = (await imageMetrics(img)).brightness;
+  const sharpness = (await sharp(img).stats()).sharpness, brightness = (await imageMetrics(img)).brightness;
   assert.ok(Math.abs(one.sharpness - sharpness) < 1e-6, `${one.sharpness} vs ${sharpness}`);
   assert.ok(Math.abs(one.brightness - brightness) < 1e-6, `${one.brightness} vs ${brightness}`);
 });
