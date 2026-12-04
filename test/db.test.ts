@@ -340,3 +340,24 @@ test('scan history: newest first, every detail kept, at most 50', () => {
   assert.deepEqual(got[0], { ...e(51), only: ['collage'] });
   assert.equal(got[1].only, null);
 });
+
+test('shot scores remember the closed-eyes count, keeping hash and sharpness', () => {
+  const st = openStore(':memory:');
+  st.saveShotScore('a', { hash: 7n, best: 4.5 });
+  st.saveShotScore('a', { closed: 2 });
+  assert.deepEqual(st.shotScore('a'), { hash: 7n, best: 4.5, closed: 2 });
+  st.saveShotScore('a', { best: 5 });
+  assert.equal(st.shotScore('a')?.closed, 2);
+});
+
+test('an old shot_score table gains closed, and its whole-frame sharpness is cleared once', () => {
+  const file = join(mkdtempSync(join(tmpdir(), 'declutter-')), 'old.db');
+  const { DatabaseSync } = require('node:sqlite');
+  const old = new DatabaseSync(file);
+  old.exec("CREATE TABLE shot_score (asset_id TEXT PRIMARY KEY, hash TEXT, best REAL); INSERT INTO shot_score VALUES ('a', '5', 3.2)");
+  old.close();
+  const st = openStore(file);
+  assert.deepEqual(st.shotScore('a'), { hash: 5n, best: null, closed: null });
+  st.saveShotScore('a', { best: 1.5 });
+  assert.equal(openStore(file).shotScore('a')?.best, 1.5, 'reopening keeps the new score');
+});

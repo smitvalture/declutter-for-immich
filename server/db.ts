@@ -63,7 +63,7 @@ export function openStore(path: string) {
     CREATE TABLE IF NOT EXISTS threshold_reset (reason TEXT PRIMARY KEY, at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS scan_log (id INTEGER PRIMARY KEY, json TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS shot_score (asset_id TEXT PRIMARY KEY, hash TEXT, best REAL);
+    CREATE TABLE IF NOT EXISTS shot_score (asset_id TEXT PRIMARY KEY, hash TEXT, best REAL, closed INTEGER);
     CREATE TABLE IF NOT EXISTS push_sub (endpoint TEXT PRIMARY KEY, json TEXT NOT NULL, created_at TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS action_log (
       id INTEGER PRIMARY KEY, asset_id TEXT NOT NULL, action TEXT NOT NULL,
@@ -76,6 +76,8 @@ export function openStore(path: string) {
   }
   // Decisions made together (a burst, a grid page) share a batch id, so undo after a reload covers all of them.
   if (!sql('PRAGMA table_info(action_log)').all().some((c: any) => c.name === 'batch_id')) db.exec('ALTER TABLE action_log ADD COLUMN batch_id TEXT');
+  // Burst sharpness used to measure the whole frame; clear it once so it's recomputed on the face scale.
+  if (!sql('PRAGMA table_info(shot_score)').all().some((c: any) => c.name === 'closed')) db.exec('ALTER TABLE shot_score ADD COLUMN closed INTEGER; UPDATE shot_score SET best = NULL');
   /** Later cards whose 3 days have passed become pending again. */
   const wake = (now = new Date()) => sql(`UPDATE suggestion SET status = 'pending', later_until = NULL
     WHERE status = 'later' AND later_until <= ?`).run(now.toISOString());
@@ -128,14 +130,14 @@ export function openStore(path: string) {
       return sql('SELECT 1 FROM scanned_pass WHERE asset_id = ? AND pass = ?').get(assetId, pass) !== undefined;
     },
     /** Burst scores already worked out (fingerprint, sharpest-shot score), so a scan needn't ask Immich again. */
-    shotScore(assetId: string): { hash: bigint | null; best: number | null } | undefined {
-      const r: any = sql('SELECT hash, best FROM shot_score WHERE asset_id = ?').get(assetId);
-      return r && { hash: r.hash === null ? null : BigInt(r.hash), best: r.best };
+    shotScore(assetId: string): { hash: bigint | null; best: number | null; closed: number | null } | undefined {
+      const r: any = sql('SELECT hash, best, closed FROM shot_score WHERE asset_id = ?').get(assetId);
+      return r && { hash: r.hash === null ? null : BigInt(r.hash), best: r.best, closed: r.closed };
     },
-    saveShotScore(assetId: string, s: { hash?: bigint; best?: number }): void {
-      sql(`INSERT INTO shot_score (asset_id, hash, best) VALUES (?, ?, ?)
-        ON CONFLICT(asset_id) DO UPDATE SET hash = COALESCE(excluded.hash, hash), best = COALESCE(excluded.best, best)`)
-        .run(assetId, s.hash === undefined ? null : s.hash.toString(), s.best ?? null);
+    saveShotScore(assetId: string, s: { hash?: bigint; best?: number; closed?: number }): void {
+      sql(`INSERT INTO shot_score (asset_id, hash, best, closed) VALUES (?, ?, ?, ?)
+        ON CONFLICT(asset_id) DO UPDATE SET hash = COALESCE(excluded.hash, hash), best = COALESCE(excluded.best, best), closed = COALESCE(excluded.closed, closed)`)
+        .run(assetId, s.hash === undefined ? null : s.hash.toString(), s.best ?? null, s.closed ?? null);
     },
     thresholds(): Record<string, number> {
       return Object.fromEntries(sql('SELECT reason, value FROM threshold').all().map((r: any) => [r.reason, r.value]));
