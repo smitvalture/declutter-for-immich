@@ -53,3 +53,10 @@ test('a post can wait longer than the usual timeout (Scan now answers when the s
   await assert.rejects(api.post('/api/flag-now', {}), (e: any) => e.status === 0);
   assert.deepEqual(await api.post('/api/flag-now', {}, { timeoutMs: 500 }), { added: 1 });
 });
+
+test('a get can wait longer than the usual timeout too (year in photos is worked out when first asked)', async () => {
+  const api = createApi({ server: 'https://s', token: 't', onSignedOut: () => {}, timeoutMs: 20,
+    fetch: (async () => { await new Promise((r) => setTimeout(r, 60)); return new Response('{"available":false}', { status: 200 }); }) as unknown as typeof fetch });
+  await assert.rejects(api.get('/api/wrapped'), (e: any) => e.status === 0);
+  assert.deepEqual(await api.get('/api/wrapped', { timeoutMs: 500 }), { available: false });
+});

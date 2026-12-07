@@ -55,8 +55,9 @@ export function createApi({ server, token, fetch = server === DEMO_SERVER ? crea
   }
   return {
     raw,
-    get: <T>(path: string) => json<T>(path),
-    /** `timeoutMs` for the few requests that answer late on purpose (Scan now answers when the scan ends). */
+    /** `timeoutMs` for the few requests that answer late on purpose (year in photos is worked out when first asked; */
+    /** Scan now answers when the scan ends). */
+    get: <T>(path: string, opts: { timeoutMs?: number } = {}) => json<T>(path, undefined, opts.timeoutMs),
     post: <T>(path: string, body: object = {}, opts: { timeoutMs?: number } = {}) =>
       json<T>(path, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }, opts.timeoutMs),
   };

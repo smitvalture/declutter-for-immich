@@ -101,7 +101,7 @@ export async function planWrappedNotice(api: Api): Promise<void> {
   const now = new Date(), at = wrappedNoticeAt(now), today = localDay(now);
   if (!prefs.getReminderOn() || !at || prefs.getWrappedChecked() === today) return;
   prefs.setWrappedChecked(today);
-  const w = await api.get<{ available: boolean; year?: number }>('/api/wrapped?preview=1');
+  const w = await api.get<{ available: boolean; year?: number }>('/api/wrapped?preview=1', { timeoutMs: 60_000 });
   if (!w.available || !prefs.getReminderOn()) { await Notifications.cancelScheduledNotificationAsync(WRAPPED_ID).catch(() => {}); return; }
   await channel();
   await Notifications.scheduleNotificationAsync({

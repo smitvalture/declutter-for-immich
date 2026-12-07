@@ -262,19 +262,26 @@ export function createHandler({ store, immich, flag, staticDir, tz = 'Asia/Kolka
 
   // Year in photos, worked out from this person's library when asked and kept for the hour. Its page photos may pass
   // the media route; nothing else from the library does. ponytail: per-process memo, rebuilt after a restart.
-  const wrappedMemo = new Map<number, { at: number; wrapped: Wrapped | null }>();
-  const onWrappedPage = (id: string) => [...wrappedMemo.values()].some((m) => m.wrapped?.pages.some((p) => p.assetId === id));
-  async function wrapped(preview: boolean): Promise<Wrapped | null> {
-    const year = wrappedYear(now(), tz) ?? (preview ? Number(localClock(now(), tz).date.slice(0, 4)) : null);
-    if (year === null) return null;
-    const memo = wrappedMemo.get(year);
-    if (memo && Date.now() - memo.at < 60 * 60_000) return memo.wrapped;
+  // One search per year at a time: calls that arrive while it runs share it; a failed one is forgotten.
+  const HOUR = 60 * 60_000;
+  const wrappedMemo = new Map<number, { at: number; pending: Promise<Wrapped | null>; wrapped?: Wrapped | null }>();
+  const fresh = (m: { at: number }) => now().getTime() - m.at < HOUR;
+  const onWrappedPage = (id: string) => [...wrappedMemo.values()].some((m) => fresh(m) && m.wrapped?.pages.some((p) => p.assetId === id));
+  async function buildWrapped(year: number): Promise<Wrapped | null> {
     const assets: Asset[] = []; // a day either side; yearInPhotos keeps the year by the photo's own clock
     for await (const a of immich.searchMetadata({ takenAfter: `${year - 1}-12-31T00:00:00.000Z`, takenBefore: `${year + 1}-01-02T00:00:00.000Z` })) assets.push(a);
     const excluded = (id: string) => ['pending', 'later', 'deleted', 'purged'].includes(store.statusOf(id) ?? '');
-    const w = yearInPhotos(assets, { year, tz, excluded, deletions: store.deletions(), waiting: store.stats().cards });
-    wrappedMemo.set(year, { at: Date.now(), wrapped: w });
-    return w;
+    return yearInPhotos(assets, { year, tz, excluded, deletions: store.deletions(), waiting: store.stats().cards });
+  }
+  function wrapped(preview: boolean): Promise<Wrapped | null> {
+    const year = wrappedYear(now(), tz) ?? (preview ? Number(localClock(now(), tz).date.slice(0, 4)) : null);
+    if (year === null) return Promise.resolve(null);
+    const memo = wrappedMemo.get(year);
+    if (memo && fresh(memo)) return memo.pending;
+    const entry: { at: number; pending: Promise<Wrapped | null>; wrapped?: Wrapped | null } = { at: now().getTime(), pending: buildWrapped(year) };
+    wrappedMemo.set(year, entry);
+    entry.pending.then((w) => { entry.wrapped = w; }, () => { if (wrappedMemo.get(year) === entry) wrappedMemo.delete(year); });
+    return entry.pending;
   }
 
   async function route(req: IncomingMessage, res: ServerResponse) {

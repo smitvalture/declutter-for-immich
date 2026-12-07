@@ -6,7 +6,7 @@ import { FlatList, Pressable, Text, useWindowDimensions, View } from 'react-nati
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { pageText } from '../../../shared/wrappedView.ts';
-import type { WrappedReply } from '@/components/progress/wrapped-banner';
+import { WRAPPED_WAIT, type WrappedReply } from '@/components/progress/wrapped-banner';
 import { mediaUri } from '@/lib/review-core';
 import { useSession } from '@/lib/session';
 
@@ -17,7 +17,7 @@ export default function WrappedScreen() {
   const { preview } = useLocalSearchParams<{ preview?: string }>();
   const { api, server, token } = useSession();
   const q = useQuery({ queryKey: ['wrapped', preview === '1'], enabled: !!api,
-    queryFn: () => api!.get<WrappedReply>(`/api/wrapped${preview === '1' ? '?preview=1' : ''}`) });
+    queryFn: () => api!.get<WrappedReply>(`/api/wrapped${preview === '1' ? '?preview=1' : ''}`, WRAPPED_WAIT) });
   const { width, height } = useWindowDimensions();
   const insets = useSafeAreaInsets();
   const headers = useMemo(() => ({ authorization: `Bearer ${token}` }), [token]);

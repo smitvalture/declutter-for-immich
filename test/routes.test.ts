@@ -989,13 +989,14 @@ test('new-since: cards added after a sequence number, and the newest number to r
 });
 
 // Year in photos: a library of n camera photos taken on 10 May 2026, minutes apart.
-function wrappedImmich(n: number, o: { fail?: boolean } = {}) {
+function wrappedImmich(n: number, o: { fail?: boolean; slow?: Promise<void> } = {}) {
   const f = fakeImmich();
   const lib = Array.from({ length: n }, (_, i) => ({ id: `w${String(i).padStart(3, '0')}`, type: 'IMAGE', originalFileName: 'x.jpg',
     isFavorite: false, isTrashed: false, localDateTime: `2026-05-10T${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}:00.000Z`,
     exifInfo: { model: 'Cam', fileSizeInByte: 10 } }));
   (f.immich as any).searchMetadata = async function* (body: any) {
     f.calls.push(`search:${body.takenAfter}`);
+    await o.slow;
     if (o.fail) throw new ImmichError(503, '/search/metadata');
     yield* lib;
   };
@@ -1064,5 +1065,28 @@ test('wrapped: Immich failing means none (not an error), and the next call tries
   assert.deepEqual(await r.json(), { available: false });
   await fetch(`${app.base}/api/wrapped`);
   assert.equal(searches(f.calls).length, 2);
+  app.close();
+});
+
+test('wrapped: calls that arrive while the year is being worked out share that one search', async () => {
+  let go!: () => void;
+  const f = wrappedImmich(120, { slow: new Promise<void>((r) => { go = r; }) });
+  const app = await serve(openStore(':memory:'), f.immich, undefined, undefined, undefined, { now: at('2026-12-27T10:00:00+05:30') });
+  const both = Promise.all([fetch(`${app.base}/api/wrapped`), fetch(`${app.base}/api/wrapped?preview=1`)]);
+  await new Promise((r) => setTimeout(r, 50));
+  go();
+  const [a, b] = await Promise.all((await both).map((r) => r.json()));
+  assert.deepEqual([a.available, b.available], [true, true]);
+  assert.equal(searches(f.calls).length, 1);
+  app.close();
+});
+
+test('wrapped: after the hour, its old page photos no longer pass the media route', async () => {
+  let clock = new Date('2026-12-27T10:00:00+05:30');
+  const app = await serve(openStore(':memory:'), wrappedImmich(120).immich, undefined, undefined, undefined, { now: () => clock });
+  await fetch(`${app.base}/api/wrapped`);
+  assert.equal((await fetch(`${app.base}/media/w060/preview`)).status, 200);
+  clock = new Date('2026-12-27T11:01:00+05:30');
+  assert.equal((await fetch(`${app.base}/media/w060/preview`)).status, 404);
   app.close();
 });
