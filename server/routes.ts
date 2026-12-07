@@ -6,7 +6,8 @@ import { HttpError, decode, hostAllowed, readJson, send, stream } from './http.t
 import type { Action, Reason, Store, Suggestion } from './db.ts';
 import type { Send } from './push.ts';
 import { serveStatic, webPushRoutes } from './web.ts';
-import { scheduleTimes, setScheduleTimes, type Meta } from './schedule.ts';
+import { localClock, scheduleTimes, setScheduleTimes, type Meta } from './schedule.ts';
+import { wrappedYear, yearInPhotos, type Wrapped } from './wrapped.ts';
 import { ImmichError, type Asset, type Immich, type MediaKind } from './immich.ts';
 import { LEARNABLE, SCANNABLE, detailsOf, type ScanProgress } from './flagger.ts';
 import { progress } from './progress.ts';
@@ -33,12 +34,13 @@ const STATUS_FOR: Record<Action, string> = { delete: 'deleted', keep: 'kept', la
 
 export type ScanStatus = { running: ScanProgress | null; last: { added: number; skippedBusy: boolean; finishedAt: string; error?: string } | null };
 
-export function createHandler({ store, immich, flag, staticDir, tz = 'Asia/Kolkata', push, jellyfin, scanStatus, isAdmin = true, server = store }: {
+export function createHandler({ store, immich, flag, staticDir, tz = 'Asia/Kolkata', push, jellyfin, scanStatus, isAdmin = true, server = store, now = () => new Date() }: {
   store: Store; immich: Immich; flag: Flag; staticDir: string; tz?: string; push?: { publicKey: string; send: Send };
   isAdmin?: boolean; // only the admin sets the scan/reminder times and turns people on and off
   server?: Meta; // where the server-wide times live (accounts), else this person's store
   scanStatus?: () => ScanStatus; // the running scan's progress (polled by Scan now), or how the last one ended
   jellyfin?: Pick<Jellyfin, 'itemFor' | 'hls'>; // light video (live 720p); off without it
+  now?: () => Date; // tests set the date (year in photos only shows 26 Dec–31 Jan)
 }) {
   const pushRoutes = push ? webPushRoutes({ store, push, server, tz }) : null;
   // ponytail: per-process memo; a photo trashed in Immich within 5 min of its last check still shows until then.
@@ -109,7 +111,7 @@ export function createHandler({ store, immich, flag, staticDir, tz = 'Asia/Kolka
     // Only proxy assets this app suggested (or the kept copy of a duplicate group it suggested);
     // the admin key must not expose the rest of the library.
     const suggested = store.statusOf(id) !== null;
-    if (!suggested && !store.isKeeper(id)) return send(res, 404, { error: 'Not found' });
+    if (!suggested && !store.isKeeper(id) && !onWrappedPage(id)) return send(res, 404, { error: 'Not found' });
     try {
       const up = await immich.media(id, kind, req.headers.range);
       const headers: Record<string, string> = { 'cache-control': 'private, max-age=3600' };
@@ -258,6 +260,23 @@ export function createHandler({ store, immich, flag, staticDir, tz = 'Asia/Kolka
     return send(res, 200, { purged, skipped: assetIds.filter((id) => !purged.includes(id)) });
   }
 
+  // Year in photos, worked out from this person's library when asked and kept for the hour. Its page photos may pass
+  // the media route; nothing else from the library does. ponytail: per-process memo, rebuilt after a restart.
+  const wrappedMemo = new Map<number, { at: number; wrapped: Wrapped | null }>();
+  const onWrappedPage = (id: string) => [...wrappedMemo.values()].some((m) => m.wrapped?.pages.some((p) => p.assetId === id));
+  async function wrapped(preview: boolean): Promise<Wrapped | null> {
+    const year = wrappedYear(now(), tz) ?? (preview ? Number(localClock(now(), tz).date.slice(0, 4)) : null);
+    if (year === null) return null;
+    const memo = wrappedMemo.get(year);
+    if (memo && Date.now() - memo.at < 60 * 60_000) return memo.wrapped;
+    const assets: Asset[] = []; // a day either side; yearInPhotos keeps the year by the photo's own clock
+    for await (const a of immich.searchMetadata({ takenAfter: `${year - 1}-12-31T00:00:00.000Z`, takenBefore: `${year + 1}-01-02T00:00:00.000Z` })) assets.push(a);
+    const excluded = (id: string) => ['pending', 'later', 'deleted', 'purged'].includes(store.statusOf(id) ?? '');
+    const w = yearInPhotos(assets, { year, tz, excluded, deletions: store.deletions(), waiting: store.stats().cards });
+    wrappedMemo.set(year, { at: Date.now(), wrapped: w });
+    return w;
+  }
+
   async function route(req: IncomingMessage, res: ServerResponse) {
     if (!hostAllowed(req.headers.host)) return send(res, 403, { error: 'Forbidden host' });
     const url = new URL(req.url ?? '/', 'http://local');
@@ -286,6 +305,15 @@ export function createHandler({ store, immich, flag, staticDir, tz = 'Asia/Kolka
     if (req.method === 'POST' && p === '/api/settings') {
       try { return send(res, 200, { ...setScheduleTimes(server, await readJson(req)), features }); }
       catch (e) { if (e instanceof HttpError) throw e; throw new HttpError(400, 'Times must be HH:MM (24-hour)'); }
+    }
+    if (req.method === 'GET' && p === '/api/wrapped') {
+      try {
+        const w = await wrapped(url.searchParams.get('preview') === '1');
+        return send(res, 200, w ? { available: true, ...w } : { available: false });
+      } catch (e) { // Immich down or slow: no banner, and the next call tries again
+        console.error('wrapped failed:', e instanceof Error ? e.message : e);
+        return send(res, 200, { available: false });
+      }
     }
     if (req.method === 'GET' && p === '/api/progress') return send(res, 200, progress(store, new Date(), tz));
     if (pushRoutes && await pushRoutes(req, res, p)) return;

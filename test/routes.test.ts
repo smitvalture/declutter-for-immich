@@ -987,3 +987,82 @@ test('new-since: cards added after a sequence number, and the newest number to r
   for (const bad of ['', 'seq=-1', 'seq=1.5', 'seq=abc']) assert.equal((await fetch(`${app.base}/api/new-since?${bad}`)).status, 400, bad);
   app.close();
 });
+
+// Year in photos: a library of n camera photos taken on 10 May 2026, minutes apart.
+function wrappedImmich(n: number, o: { fail?: boolean } = {}) {
+  const f = fakeImmich();
+  const lib = Array.from({ length: n }, (_, i) => ({ id: `w${String(i).padStart(3, '0')}`, type: 'IMAGE', originalFileName: 'x.jpg',
+    isFavorite: false, isTrashed: false, localDateTime: `2026-05-10T${String(Math.floor(i / 60)).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}:00.000Z`,
+    exifInfo: { model: 'Cam', fileSizeInByte: 10 } }));
+  (f.immich as any).searchMetadata = async function* (body: any) {
+    f.calls.push(`search:${body.takenAfter}`);
+    if (o.fail) throw new ImmichError(503, '/search/metadata');
+    yield* lib;
+  };
+  return f;
+}
+const at = (iso: string) => () => new Date(iso);
+const searches = (calls: string[]) => calls.filter((c) => c.startsWith('search:'));
+
+test('wrapped: outside 26 Dec–31 Jan there is none, and Immich is not asked', async () => {
+  const f = wrappedImmich(120);
+  const app = await serve(openStore(':memory:'), f.immich, undefined, undefined, undefined, { now: at('2026-12-07T10:00:00+05:30') });
+  assert.deepEqual(await (await fetch(`${app.base}/api/wrapped`)).json(), { available: false });
+  assert.deepEqual(searches(f.calls), []);
+  app.close();
+});
+
+test('wrapped: in the window it answers the pages, and keeps them for the hour', async () => {
+  const f = wrappedImmich(120);
+  const app = await serve(openStore(':memory:'), f.immich, undefined, undefined, undefined, { now: at('2026-12-27T10:00:00+05:30') });
+  const w = await (await fetch(`${app.base}/api/wrapped`)).json();
+  assert.equal(w.available, true);
+  assert.equal(w.year, 2026);
+  assert.equal(w.pages[0].kind, 'year');
+  await fetch(`${app.base}/api/wrapped`);
+  assert.deepEqual(searches(f.calls), ['search:2025-12-31T00:00:00.000Z']);
+  app.close();
+});
+
+test('wrapped: preview ignores the dates but not the 100-item floor', async () => {
+  const opts = { now: at('2026-12-07T10:00:00+05:30') };
+  let app = await serve(openStore(':memory:'), wrappedImmich(120).immich, undefined, undefined, undefined, opts);
+  const w = await (await fetch(`${app.base}/api/wrapped?preview=1`)).json();
+  assert.deepEqual([w.available, w.year], [true, 2026]);
+  app.close();
+  app = await serve(openStore(':memory:'), wrappedImmich(50).immich, undefined, undefined, undefined, opts);
+  assert.deepEqual(await (await fetch(`${app.base}/api/wrapped?preview=1`)).json(), { available: false });
+  app.close();
+});
+
+test('wrapped: its page photos pass the media route, other library photos still do not', async () => {
+  const app = await serve(openStore(':memory:'), wrappedImmich(120).immich, undefined, undefined, undefined, { now: at('2026-12-27T10:00:00+05:30') });
+  assert.equal((await fetch(`${app.base}/media/w060/preview`)).status, 404, 'not before Wrapped has been worked out');
+  const w = await (await fetch(`${app.base}/api/wrapped`)).json();
+  assert.equal(w.pages[0].assetId, 'w060');
+  assert.equal((await fetch(`${app.base}/media/w060/preview`)).status, 200);
+  assert.equal((await fetch(`${app.base}/media/w001/preview`)).status, 404);
+  app.close();
+});
+
+test('wrapped: a photo pending as a card is never a page photo', async () => {
+  const store = openStore(':memory:');
+  store.addSuggestions([s('w060')]);
+  const app = await serve(store, wrappedImmich(120).immich, undefined, undefined, undefined, { now: at('2026-12-27T10:00:00+05:30') });
+  const w = await (await fetch(`${app.base}/api/wrapped`)).json();
+  assert.ok(w.pages.every((p: any) => p.assetId !== 'w060'));
+  assert.equal(w.pages[0].assetId, 'w059');
+  app.close();
+});
+
+test('wrapped: Immich failing means none (not an error), and the next call tries again', async (t) => {
+  t.mock.method(console, 'error', () => {});
+  const f = wrappedImmich(120, { fail: true });
+  const app = await serve(openStore(':memory:'), f.immich, undefined, undefined, undefined, { now: at('2026-12-27T10:00:00+05:30') });
+  const r = await fetch(`${app.base}/api/wrapped`);
+  assert.equal(r.status, 200);
+  assert.deepEqual(await r.json(), { available: false });
+  await fetch(`${app.base}/api/wrapped`);
+  assert.equal(searches(f.calls).length, 2);
+  app.close();
+});
