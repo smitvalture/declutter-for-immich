@@ -24,4 +24,7 @@ export const prefs = {
     try { const v = JSON.parse(Storage.getItemSync('reminder.state') ?? 'null'); return v && typeof v.announced === 'number' ? v : null; } catch { return null; }
   },
   setReminderState: (s: ReminderState | null) => Storage.setItemSync('reminder.state', JSON.stringify(s)),
+  /** The day this phone last asked whether a year in photos is coming (at most once a day, in December). */
+  getWrappedChecked: (): string | null => Storage.getItemSync('wrapped.checked'),
+  setWrappedChecked: (day: string) => Storage.setItemSync('wrapped.checked', day),
 };

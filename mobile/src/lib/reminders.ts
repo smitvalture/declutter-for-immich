@@ -12,6 +12,7 @@ import { prefs } from './prefs';
 import { syncQuickReview } from './quick-sync';
 import { plan, seqFor, turnedOn } from './reminder-core';
 import { readStoredSession } from './session';
+import { localDay, wrappedNoticeAt } from './wrapped-notice-core';
 import { showStats } from './widget';
 
 export const REMINDER_TASK = 'declutter-reminder';
@@ -59,6 +60,7 @@ export async function turnRemindersOn(api: Api): Promise<'on' | 'denied'> {
 
 export async function turnRemindersOff(): Promise<void> {
   await cancelScheduled();
+  await Notifications.cancelScheduledNotificationAsync(WRAPPED_ID).catch(() => {});
   prefs.setReminderOn(false);
   prefs.setReminderState(null);
   await BackgroundTask.unregisterTaskAsync(REMINDER_TASK).catch(() => {});
@@ -87,6 +89,26 @@ export async function checkReminders(api: Api): Promise<void> {
     });
   }
   prefs.setReminderState(r.state);
+}
+
+const WRAPPED_ID = 'declutter-wrapped';
+
+/**
+ * From 1 to 25 December (reminders on, at most once a day): plans "Your <year> in photos is ready" for 26 Dec 9 AM, but
+ * only if this library will have one; else cancels it. A failed check still counts for the day (no retry storm).
+ */
+export async function planWrappedNotice(api: Api): Promise<void> {
+  const now = new Date(), at = wrappedNoticeAt(now), today = localDay(now);
+  if (!prefs.getReminderOn() || !at || prefs.getWrappedChecked() === today) return;
+  prefs.setWrappedChecked(today);
+  const w = await api.get<{ available: boolean; year?: number }>('/api/wrapped?preview=1');
+  if (!w.available || !prefs.getReminderOn()) { await Notifications.cancelScheduledNotificationAsync(WRAPPED_ID).catch(() => {}); return; }
+  await channel();
+  await Notifications.scheduleNotificationAsync({
+    identifier: WRAPPED_ID,
+    content: { title: 'Declutter', body: `Your ${w.year} in photos is ready`, data: { url: '/wrapped' } },
+    trigger: { type: Notifications.SchedulableTriggerInputTypes.DATE, date: at, ...(Platform.OS === 'android' && { channelId: 'reminders' }) },
+  });
 }
 
 /** Shows a reminder now, with today's text; returns that text. */

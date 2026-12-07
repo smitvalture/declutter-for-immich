@@ -1,5 +1,6 @@
 import { QueryClient, QueryClientProvider, useQueryClient } from '@tanstack/react-query';
-import { DarkTheme, Stack, ThemeProvider } from 'expo-router';
+import { DarkTheme, router, Stack, ThemeProvider } from 'expo-router';
+import * as Notifications from 'expo-notifications';
 import * as QuickActions from 'expo-quick-actions';
 import * as SplashScreen from 'expo-splash-screen';
 import * as Updates from 'expo-updates';
@@ -7,7 +8,7 @@ import { useEffect } from 'react';
 import { Alert, AppState } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
-import { checkReminders, turnRemindersOff } from '@/lib/reminders'; // (index.ts loads it first, for the background task)
+import { checkReminders, planWrappedNotice, turnRemindersOff } from '@/lib/reminders'; // (index.ts loads it first, for the background task)
 import { clearQuickReview, syncQuickReview } from '@/lib/quick-sync';
 import { SessionProvider, useSession } from '@/lib/session';
 import { createAutoUpdate } from '@/lib/update-core';
@@ -31,7 +32,7 @@ function Routes() {
   // review widget's taps and refill it.
   useEffect(() => {
     if (!inside || !api || !server || !token) return;
-    const refresh = () => { checkReminders(api).catch(() => {}); syncQuickReview(api, server, token).then((sent) => {
+    const refresh = () => { checkReminders(api).catch(() => {}); planWrappedNotice(api).catch(() => {}); syncQuickReview(api, server, token).then((sent) => {
         if (!sent) return; // the widget's decisions are in: Review reloads when next shown, the counts refetch
         markQueueChanged(); qc.invalidateQueries({ queryKey: ['stats'] }); qc.invalidateQueries({ queryKey: ['categories'] });
       }).catch(() => {});
@@ -40,6 +41,13 @@ function Routes() {
     const sub = AppState.addEventListener('change', (st) => { if (st === 'active') refresh(); });
     return () => sub.remove();
   }, [inside, api, server, token, qc]);
+  // The 26 December notification opens the year in photos.
+  const tapped = Notifications.useLastNotificationResponse();
+  useEffect(() => {
+    if (!inside || tapped?.notification.request.content.data?.url !== '/wrapped') return;
+    router.push('/wrapped');
+    Notifications.clearLastNotificationResponseAsync().catch(() => {});
+  }, [inside, tapped]);
   if (deciding) return null;
   return (
     <Stack screenOptions={{ headerShown: false }}>
