@@ -45,6 +45,7 @@ function Routes() {
     <Stack screenOptions={{ headerShown: false }}>
       <Stack.Protected guard={inside}>
         <Stack.Screen name="(tabs)" />
+        <Stack.Screen name="wrapped" options={{ presentation: 'fullScreenModal', animation: 'fade' }} />
       </Stack.Protected>
       <Stack.Protected guard={!!token && !inside}>
         <Stack.Screen name="waiting" />

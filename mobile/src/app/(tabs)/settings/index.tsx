@@ -1,7 +1,7 @@
 import { Host, Switch } from '@expo/ui';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import * as Application from 'expo-application';
-import { useFocusEffect } from 'expo-router';
+import { router, useFocusEffect } from 'expo-router';
 import * as Updates from 'expo-updates';
 import { useCallback, useState, type ReactNode } from 'react';
 import { Platform, Pressable, ScrollView, Text, View } from 'react-native';
@@ -178,6 +178,8 @@ export default function SettingsScreen() {
           ))}
         </Section>
       )}
+
+      {admin && <Section title="Year in photos"><Row label="Preview year in photos" onPress={() => router.push('/wrapped?preview=1')} /></Section>}
 
       <About />
     </ScrollView>

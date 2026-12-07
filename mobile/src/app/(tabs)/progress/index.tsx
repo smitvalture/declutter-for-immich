@@ -7,6 +7,7 @@ import { TITLE } from '../../../../../shared/describe.ts';
 import { cutText } from '../../../../../shared/progressView.ts';
 import { fmtBytes } from '../../../../../shared/queue.ts';
 import { WeekChart } from '@/components/progress/week-chart';
+import { WrappedBanner } from '@/components/progress/wrapped-banner';
 import { useSession } from '@/lib/session';
 
 type Reason = { reason: string; suggestions: number; decisions: number; keepRate: number | null; threshold?: number; defaultThreshold?: number; learned?: boolean };
@@ -31,6 +32,7 @@ export default function ProgressScreen() {
     <ScrollView contentInsetAdjustmentBehavior="automatic" style={{ backgroundColor: '#000' }}
       contentContainerStyle={{ padding: 16, gap: 22, paddingBottom: 40 }}
       refreshControl={<RefreshControl refreshing={q.isRefetching} onRefresh={() => { q.refetch(); }} tintColor="#f5f5f7" />}>
+      <WrappedBanner />
       {error ? <Text accessibilityRole="alert" style={{ color: '#ffb4a8', fontSize: 15 }}>{error}</Text> : null}
       {!d ? (
         <Text style={{ color: 'rgba(235,235,245,0.6)', fontSize: 16 }}>{q.isError ? 'Can’t load progress right now.' : 'Loading…'}</Text>
