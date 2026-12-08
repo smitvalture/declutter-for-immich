@@ -100,10 +100,12 @@ const zipCrcs = new Map<string, number>(); // ponytail: in memory; after a resta
  * connection. Immich, asked with the visitor's key, checks each photo is in the share and downloads are allowed.
  */
 async function zip(key: string, req: IncomingMessage, res: ServerResponse) {
-  const ids = zipIds(new URL(req.url!, 'http://x').searchParams.get('ids'));
-  if (!ids) { res.writeHead(400, { 'content-type': 'text/plain' }).end('Bad request'); return; }
+  const raw = new URL(req.url!, 'http://x').searchParams.get('ids');
   const token = tokenFor(req, key), q = `key=${encodeURIComponent(key)}`;
-  const me = await immich<SharedLink & { album?: { albumName: string } }>(`/shared-links/me?${q}`, token);
+  const me = await immich<SharedLink & { album?: { albumName: string; id: string } }>(`/shared-links/me?${q}`, token);
+  // No ?ids=: Download all, everything the page shows
+  const ids = raw === null ? await allIds(me.body, q, token) : zipIds(raw);
+  if (!ids?.length) { res.writeHead(400, { 'content-type': 'text/plain' }).end('Bad request'); return; }
   const found: { name: string; date: string; size: number }[] = [];
   for (let i = 0; i < ids.length; i += 20) { // 20 at a time: a choice can be 500 photos
     found.push(...await Promise.all(ids.slice(i, i + 20).map(async (id) => {
@@ -137,6 +139,21 @@ async function zip(key: string, req: IncomingMessage, res: ServerResponse) {
   };
   // A failure part way cuts the download short; the phone can continue it from where it stopped
   stream(Readable.from(zipFrom(entries, from, open, zipCrcs)), res);
+}
+
+/** Every photo and video the share's page shows, in its order. */
+async function allIds(link: (SharedLink & { album?: { id: string } }) | null, q: string, token?: string) {
+  if (!link) return null;
+  const buckets: BucketAssets[] = [];
+  if (link.type === 'ALBUM' && link.album) {
+    const album = `albumId=${link.album.id}&${q}`;
+    const list = await immich<{ timeBucket: string }[]>(`/timeline/buckets?${album}`, token);
+    if (!Array.isArray(list.body)) return null;
+    const months = await Promise.all(list.body.map((b) => immich<BucketAssets>(`/timeline/bucket?${album}&timeBucket=${encodeURIComponent(b.timeBucket)}`, token)));
+    if (months.some((m) => m.status !== 200)) return null;
+    buckets.push(...months.map((m) => m.body));
+  }
+  return shareView(link, buckets)?.items.map((i) => i.id) ?? null;
 }
 
 /** The old proxy's zip, for a choice too big for ours: it checks every id is in the share. */

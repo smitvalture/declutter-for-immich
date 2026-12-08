@@ -27,7 +27,7 @@ const icon = (name) => {
 };
 const url = {
   thumb: (id) => `/share/photo/${key}/${id}/thumbnail`, preview: (id) => `/share/photo/${key}/${id}/preview`, still: (id) => `/share-web/still/${key}/${id}`,
-  video: (id) => `/share/video/${key}/${id}`, original: (id) => `/share/photo/${key}/${id}/original`, zip: `/share/${key}/download`,
+  video: (id) => `/share/video/${key}/${id}`, original: (id) => `/share/photo/${key}/${id}/original`, zip: `/share-web/zip/${key}`,
   motion: (id) => `/share-web/motion/${key}/${id}`,
 };
 const clock = (ms) => { const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
