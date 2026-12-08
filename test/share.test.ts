@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderPage, renderMissing, renderLocked, route, shareView, zipIds, type BucketAssets, type SharedLink } from '../share/view.ts';
+import { renderPage, renderMissing, renderLocked, route, shareView, zipCatalog, zipIds, type BucketAssets, type SharedLink } from '../share/view.ts';
 
 const link = (o: Partial<SharedLink> = {}): SharedLink => ({
   key: 'KEY1', type: 'INDIVIDUAL', description: 'Shaadi Kiski Hai', slug: 'shaadi-kiski-hai', password: null,
@@ -125,4 +125,16 @@ test('pages ask for this release’s script and styles: Cloudflare keeps them 4 
   }
   assert.match(renderPage(shareView(link({}))!, 'https://share.example'), /src="\/share-web\/share\.js\?v=[0-9a-f]{8}"/);
   assert.deepEqual(route('/share-web/share.js'), { kind: 'static', value: 'share.js' }, 'the tag is in the query, the path is the same');
+});
+
+test('zipCatalog: what a zip may hold, in the page order, each with the time on the clock where it was taken', () => {
+  const b = { ...bucket(), localOffsetHours: [5.5, -4, 0] };
+  const album = zipCatalog(link({ type: 'ALBUM', assets: [] }), [b])!;
+  assert.deepEqual([...album.keys()], ['a', 'b'], 'not the photo in the bin');
+  assert.equal(album.get('a')!.toISOString(), '2026-12-06T19:12:33.000Z');
+  assert.equal(album.get('b')!.toISOString(), '2026-12-06T09:40:16.000Z');
+  assert.equal(zipCatalog(link({ type: 'ALBUM', assets: [] }), [bucket()])!.get('a')!.toISOString(), '2026-12-06T13:42:33.000Z', 'an Immich with no offsets');
+  const chosen = zipCatalog(link({ assets: [{ id: 'v1', type: 'VIDEO', fileCreatedAt: '2026-12-07T23:33:11.74+00:00', localDateTime: '2026-12-08T05:03:11.74Z' }] }))!;
+  assert.equal(chosen.get('v1')!.toISOString(), '2026-12-08T05:03:11.740Z');
+  assert.equal(zipCatalog(link({ type: 'ALBUM', assets: [] }), []), null, 'nothing to zip');
 });

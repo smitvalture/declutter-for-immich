@@ -6,8 +6,8 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { stream } from '../server/http.ts';
-import { rangeStart, zipFrom, zipNames, zipSize, type Entry } from './zip.ts';
-import { renderLocked, renderMissing, renderPage, route, zipIds, shareView, type BucketAssets, type Route, type SharedLink } from './view.ts';
+import { fileName, rangeStart, zipFrom, zipNames, zipSize, type Entry } from './zip.ts';
+import { renderLocked, renderMissing, renderPage, route, zipCatalog, zipIds, shareView, type BucketAssets, type Route, type SharedLink } from './view.ts';
 
 const IMMICH = (process.env.IMMICH_URL ?? 'http://immich-server:2283').replace(/\/+$/, '') + '/api';
 const OLD_PROXY = (process.env.IPP_URL ?? 'http://ipp:3000').replace(/\/+$/, '');
@@ -48,15 +48,8 @@ async function sharePage(kind: 'slug' | 'key', value: string, req: IncomingMessa
     return true;
   }
   if (me.status !== 200 || !me.body) return false; // Immich is down: the old proxy says so
-  const buckets: BucketAssets[] = [];
-  if (me.body.type === 'ALBUM' && me.body.album) {
-    const album = `albumId=${me.body.album.id}&${q}`;
-    const list = await immich<{ timeBucket: string }[]>(`/timeline/buckets?${album}`, token);
-    if (list.status !== 200 || !Array.isArray(list.body)) return false;
-    const months = await Promise.all(list.body.map((b) => immich<BucketAssets>(`/timeline/bucket?${album}&timeBucket=${encodeURIComponent(b.timeBucket)}`, token)));
-    if (months.some((r) => r.status !== 200)) return false;
-    buckets.push(...months.map((r) => r.body));
-  }
+  const buckets = await albumBuckets(me.body, q, token);
+  if (!buckets) return false;
   const view = shareView(me.body, buckets);
   if (!view) return false;
   // A password link's page is the visitor's own: never kept by a cache
@@ -91,8 +84,49 @@ async function unlock(req: IncomingMessage, res: ServerResponse) {
     'set-cookie': [...new Set([value, key])].map((v) => unlockCookie(v, token)).concat(old.headers.getSetCookie()) }).end();
 }
 
+/** An album share's listing, month by month (none for a share of chosen photos); null if Immich didn't give it. */
+async function albumBuckets(link: SharedLink & { album?: { id: string } }, q: string, token?: string) {
+  if (link.type !== 'ALBUM' || !link.album) return [];
+  const album = `albumId=${link.album.id}&${q}`;
+  const list = await immich<{ timeBucket: string }[]>(`/timeline/buckets?${album}`, token);
+  if (list.status !== 200 || !Array.isArray(list.body)) return null;
+  const months = await Promise.all(list.body.map((b) => immich<BucketAssets>(`/timeline/bucket?${album}&timeBucket=${encodeURIComponent(b.timeBucket)}`, token)));
+  return months.some((m) => m.status !== 200 || !m.body) ? null : months.map((m) => m.body);
+}
+
 /** Checksums worked out for zips already sent, so a download that continues needn't read its earlier files again. */
 const zipCrcs = new Map<string, number>(); // ponytail: in memory; after a restart a continued download re-reads them
+
+/**
+ * What a zip holds, kept so a download that continues (a phone retries every few seconds on a bad line) starts at once
+ * instead of asking Immich about every file again. Only reused for a continuation, or for the GET right after a HEAD;
+ * a new download always looks again, so it has what the share has now.
+ */
+type Manifest = { entries: Entry[]; etag: string; at: number };
+const manifests = new Map<string, Manifest>(); // oldest first
+const RESUME_MS = 12 * 3_600_000, FRESH_MS = 2 * 60_000, MANIFESTS = 200;
+
+/** The files for Download all (ids null) or a choice: their names, sizes and dates, one HEAD per file. */
+async function manifest(link: SharedLink & { album?: { id: string } }, raw: string | null, q: string, token?: string): Promise<Manifest | null> {
+  const buckets = await albumBuckets(link, q, token), catalog = buckets && zipCatalog(link, buckets);
+  if (!catalog) return null;
+  const ids = raw === null ? [...catalog.keys()] : zipIds(raw);
+  if (!ids?.length || !ids.every((id) => catalog.has(id))) return null; // only what the page shows
+  const found: { name: string; size: number }[] = [];
+  for (let i = 0; i < ids.length; i += 20) { // 20 at a time: an album can be thousands
+    found.push(...await Promise.all(ids.slice(i, i + 20).map(async (id) => {
+      // The original's own headers carry its size and name, so the asset itself needn't be asked for too
+      const head = await fetch(`${IMMICH}/assets/${id}/original?${q}`, { method: 'HEAD', headers: unlocked(token), signal: AbortSignal.timeout(15_000) });
+      const size = Number(head.headers.get('content-length'));
+      if (!head.ok || !Number.isSafeInteger(size)) throw Object.assign(new Error('not downloadable'), { status: head.status });
+      return { name: fileName(head.headers.get('content-disposition'), id), size };
+    })));
+  }
+  const names = zipNames(found.map((f) => f.name));
+  const entries: Entry[] = found.map((f, i) => ({ id: ids[i], name: names[i], size: f.size, date: catalog.get(ids[i])! }));
+  const etag = `"z${createHash('sha256').update('2').update(JSON.stringify(entries)).digest('hex').slice(0, 24)}"`;
+  return { entries, etag, at: Date.now() };
+}
 
 /**
  * The chosen photos as one zip, for a plain link (a phone's download manager fetches the address again, without any
@@ -100,38 +134,31 @@ const zipCrcs = new Map<string, number>(); // ponytail: in memory; after a resta
  * connection. Immich, asked with the visitor's key, checks each photo is in the share and downloads are allowed.
  */
 async function zip(key: string, req: IncomingMessage, res: ServerResponse) {
-  const raw = new URL(req.url!, 'http://x').searchParams.get('ids');
+  const raw = new URL(req.url!, 'http://x').searchParams.get('ids'); // none: Download all, everything the page shows
   const token = tokenFor(req, key), q = `key=${encodeURIComponent(key)}`;
+  // Asked every time, cached zip or not: a link taken down or run out stops its downloads too
   const me = await immich<SharedLink & { album?: { albumName: string; id: string } }>(`/shared-links/me?${q}`, token);
-  // No ?ids=: Download all, everything the page shows
-  const ids = raw === null ? await allIds(me.body, q, token) : zipIds(raw);
-  if (!ids?.length) { res.writeHead(400, { 'content-type': 'text/plain' }).end('Bad request'); return; }
-  const found: { name: string; date: string; size: number }[] = [];
-  for (let i = 0; i < ids.length; i += 20) { // 20 at a time: a choice can be 500 photos
-    found.push(...await Promise.all(ids.slice(i, i + 20).map(async (id) => {
-      const [a, head] = await Promise.all([
-        immich<{ originalFileName: string; localDateTime: string }>(`/assets/${id}?${q}`, token),
-        fetch(`${IMMICH}/assets/${id}/original?${q}`, { method: 'HEAD', headers: unlocked(token), signal: AbortSignal.timeout(15_000) })]);
-      const size = Number(head.headers.get('content-length'));
-      if (a.status !== 200 || !head.ok || !Number.isSafeInteger(size)) throw Object.assign(new Error('not downloadable'), { status: head.ok ? a.status : head.status });
-      return { name: a.body.originalFileName, date: a.body.localDateTime, size };
-    })));
+  if (me.status !== 200 || !me.body) throw Object.assign(new Error(`shared link ${me.status}`), { status: me.status >= 400 && me.status < 500 ? 403 : 502 });
+  const at = createHash('sha256').update(`${key}\n${token ?? ''}\n${raw ?? '*'}`).digest('hex');
+  let m = manifests.get(at);
+  if (!m || Date.now() - m.at >= (req.headers.range ? RESUME_MS : FRESH_MS)) {
+    const fresh = await manifest(me.body, raw, q, token);
+    if (!fresh) { res.writeHead(400, { 'content-type': 'text/plain' }).end('Bad request'); return; }
+    m = fresh;
   }
-  const names = zipNames(found.map((f) => f.name));
-  const entries: Entry[] = found.map((f, i) => ({ id: ids[i], name: names[i], size: f.size, date: new Date(f.date) }));
-  const total = zipSize(entries);
-  if (total >= 2 ** 32 - 1) { await oldZip(key, ids, req, res); return; } // too big for a plain zip: no progress bar, but it works
-  const etag = `"z${createHash('sha256').update(JSON.stringify(entries)).digest('hex').slice(0, 24)}"`;
+  manifests.delete(at); manifests.set(at, m); // to the back: kept while it's being used
+  if (manifests.size > MANIFESTS) manifests.delete(manifests.keys().next().value!);
+  const { entries, etag } = m, total = zipSize(entries);
   const from = rangeStart(req.headers.range, req.headers['if-range'] as string | undefined, etag, total);
   if (from === null) { res.writeHead(416, { 'content-range': `bytes */${total}` }).end(); return; }
-  const title = (me.body?.description || me.body?.album?.albumName || 'Photos').replace(/[\\/:*?"<>|\p{Cc}]/gu, '').trim() || 'Photos';
+  const title = (me.body.description || me.body.album?.albumName || 'Photos').replace(/[\\/:*?"<>|\p{Cc}]/gu, '').trim() || 'Photos';
   res.writeHead(from ? 206 : 200, {
     'content-type': 'application/zip', 'content-length': String(total - from), 'accept-ranges': 'bytes', etag,
     'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(title)}.zip`, 'cache-control': 'private, no-cache',
     ...(from && { 'content-range': `bytes ${from}-${total - 1}/${total}` }),
   });
   if (req.method === 'HEAD') { res.end(); return; }
-  if (zipCrcs.size > 50_000) zipCrcs.clear();
+  if (zipCrcs.size > 200_000) zipCrcs.clear();
   const open = async (e: Entry) => {
     const r = await fetch(`${IMMICH}/assets/${e.id}/original?${q}`, { headers: unlocked(token) });
     if (!r.ok || !r.body) throw new Error(`original ${r.status}`);
@@ -139,31 +166,6 @@ async function zip(key: string, req: IncomingMessage, res: ServerResponse) {
   };
   // A failure part way cuts the download short; the phone can continue it from where it stopped
   stream(Readable.from(zipFrom(entries, from, open, zipCrcs)), res);
-}
-
-/** Every photo and video the share's page shows, in its order. */
-async function allIds(link: (SharedLink & { album?: { id: string } }) | null, q: string, token?: string) {
-  if (!link) return null;
-  const buckets: BucketAssets[] = [];
-  if (link.type === 'ALBUM' && link.album) {
-    const album = `albumId=${link.album.id}&${q}`;
-    const list = await immich<{ timeBucket: string }[]>(`/timeline/buckets?${album}`, token);
-    if (!Array.isArray(list.body)) return null;
-    const months = await Promise.all(list.body.map((b) => immich<BucketAssets>(`/timeline/bucket?${album}&timeBucket=${encodeURIComponent(b.timeBucket)}`, token)));
-    if (months.some((m) => m.status !== 200)) return null;
-    buckets.push(...months.map((m) => m.body));
-  }
-  return shareView(link, buckets)?.items.map((i) => i.id) ?? null;
-}
-
-/** The old proxy's zip, for a choice too big for ours: it checks every id is in the share. */
-async function oldZip(key: string, ids: string[], req: IncomingMessage, res: ServerResponse) {
-  const r = await fetch(`${OLD_PROXY}/share/${key}/download`, { method: 'POST', body: new URLSearchParams({ assets: JSON.stringify(ids) }),
-    headers: { 'accept-encoding': 'identity', ...(req.headers.cookie && { cookie: req.headers.cookie }) } }); // the cookie: a password link's unlock
-  const out: Record<string, string> = { 'cache-control': 'no-store' };
-  for (const h of ['content-type', 'content-disposition', 'content-length']) { const v = r.headers.get(h); if (v) out[h] = v; }
-  res.writeHead(r.status, out);
-  if (r.body && req.method !== 'HEAD') stream(Readable.fromWeb(r.body as any), res); else { r.body?.cancel(); res.end(); }
 }
 
 const HOP = new Set(['host', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'accept-encoding', 'content-length']);
