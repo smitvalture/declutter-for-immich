@@ -86,7 +86,8 @@ createServer(async (req, res) => {
     if ((to.kind === 'slug' || to.kind === 'key') && (req.method === 'GET' || req.method === 'HEAD') && await sharePage(to.kind, to.value, res)) return;
     await passThrough(req, res);
   } catch (e) {
-    console.error('share:', req.method, req.url?.replace(/\/share\/[^/]+/, '/share/…'), (e as Error).message);
+    // The kind of request only: addresses carry share keys, which are as good as the link itself
+    console.error('share:', req.method, route(new URL(req.url ?? '/', 'http://x').pathname).kind, (e as Error).message);
     if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain' }).end('The photos are unavailable right now. Try again in a minute.');
     else res.destroy();
   }
