@@ -149,10 +149,12 @@ export function renderPage(v: ShareView, origin: string) {
 }
 
 /** A password link: the form posts to share/main.ts, which signs the visitor in and sends them back here. No script needed. */
-export const renderLocked = (kind: 'slug' | 'key', value: string, wrong: boolean) => `${head('Enter the password')}
+/** `waitMinutes`: too many tries at this link (or from this visitor); the form stays, for after the wait. */
+export const renderLocked = (kind: 'slug' | 'key', value: string, wrong: boolean, waitMinutes = 0) => `${head('Enter the password')}
 <body class="missing"><main class="empty">
   <h1>This link has a password</h1>
-  <p>${wrong ? 'That password didn’t work. Try again.' : 'Ask the person who shared it if you don’t have it.'}</p>
+  <p>${waitMinutes ? `Too many tries. Wait ${waitMinutes === 1 ? 'a minute' : `${waitMinutes} minutes`}, then try again.`
+    : wrong ? 'That password didn’t work. Try again.' : 'Ask the person who shared it if you don’t have it.'}</p>
   <form method="post" action="/share-web/unlock" class="unlock">
     <input type="hidden" name="kind" value="${kind}"><input type="hidden" name="value" value="${esc(value)}">
     <input type="password" name="password" autocomplete="current-password" aria-label="Password" placeholder="Password" required autofocus>

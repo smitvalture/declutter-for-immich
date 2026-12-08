@@ -6,6 +6,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { stream } from '../server/http.ts';
+import { clientAddress, passwordTries } from './limit.ts';
 import { fileName, rangeStart, zipFrom, zipNames, zipSize, type Entry } from './zip.ts';
 import { renderLocked, renderMissing, renderPage, route, zipCatalog, zipIds, shareView, type BucketAssets, type Route, type SharedLink } from './view.ts';
 
@@ -13,6 +14,9 @@ const IMMICH = (process.env.IMMICH_URL ?? 'http://immich-server:2283').replace(/
 const OLD_PROXY = (process.env.IPP_URL ?? 'http://ipp:3000').replace(/\/+$/, '');
 const ORIGIN = (process.env.PUBLIC_BASE_URL ?? 'https://share.smitvalture.in').replace(/\/+$/, '');
 const PORT = Number(process.env.PORT ?? 3000);
+// The header the reverse proxy in front puts the visitor's address in (cf-connecting-ip, x-real-ip, x-forwarded-for).
+// Unset: the connection's own address, which behind a proxy is the proxy's, so every visitor shares one count.
+const IP_HEADER = process.env.SHARE_IP_HEADER?.trim() ?? '';
 
 const files = Object.fromEntries(['share.css', 'share.js'].map((f) => [f, readFileSync(new URL(`static/${f}`, import.meta.url))]));
 const TYPES: Record<string, string> = { css: 'text/css; charset=utf-8', js: 'text/javascript; charset=utf-8' };
@@ -34,6 +38,16 @@ const tokenFor = (req: IncomingMessage, value: string) =>
   req.headers.cookie?.split(/;\s*/).find((c) => c.startsWith(`su_${value}=`))?.slice(value.length + 4) || undefined;
 const unlockCookie = (value: string, token: string) =>
   `su_${value}=${token}; Max-Age=${UNLOCK_HOURS * 3600}; Path=/; HttpOnly; Secure; SameSite=Lax`;
+// ponytail: in memory, so a restart forgets them; enough to make guessing a link's password slow
+const tries = passwordTries();
+const readForm = async (req: IncomingMessage) => {
+  let raw = '';
+  for await (const chunk of req) { raw += chunk; if (raw.length > 4096) throw Object.assign(new Error('form too large'), { status: 413 }); }
+  return raw;
+};
+const tooMany = (res: ServerResponse, wait: number, page?: string) => res.writeHead(429,
+  { ...(page ? PAGE_HEADERS : { 'content-type': 'text/plain' }), 'cache-control': 'no-store', 'retry-after': String(wait) })
+  .end(page ?? 'Too many tries. Wait a few minutes, then try again.');
 
 /** The page for /s/<slug> or /share/<key>: true when answered, false to leave it to the old proxy. */
 async function sharePage(kind: 'slug' | 'key', value: string, req: IncomingMessage, res: ServerResponse): Promise<boolean> {
@@ -59,22 +73,29 @@ async function sharePage(kind: 'slug' | 'key', value: string, req: IncomingMessa
 
 /** The password form: sign in with Immich, unlock the old proxy too (it serves the files), then back to the page. */
 async function unlock(req: IncomingMessage, res: ServerResponse) {
-  let raw = '';
-  for await (const chunk of req) { raw += chunk; if (raw.length > 4096) throw new Error('form too large'); }
-  const form = new URLSearchParams(raw), kind = form.get('kind'), value = form.get('value') ?? '', password = form.get('password') ?? '';
+  const form = new URLSearchParams(await readForm(req)), kind = form.get('kind'), value = form.get('value') ?? '', password = form.get('password') ?? '';
   if ((kind !== 'slug' && kind !== 'key') || !/^[A-Za-z0-9_-]{1,200}$/.test(value)) {
     res.writeHead(400, { 'content-type': 'text/plain' }).end('Bad request');
     return;
   }
+  const address = clientAddress(req, IP_HEADER), link = `${kind}:${value}`;
+  const wait = tries.begin(address, link);
+  if (wait) { tooMany(res, wait, renderLocked(kind, value, true, Math.ceil(wait / 60))); return; }
   const q = `${kind}=${encodeURIComponent(value)}`;
-  const login = await fetch(`${IMMICH}/shared-links/login?${q}`, { method: 'POST', headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ password }), signal: AbortSignal.timeout(15_000) });
-  const token = login.headers.getSetCookie().map((c) => c.match(/^immich_shared_link_token=([^;]+)/)?.[1]).find(Boolean);
-  const me = token ? await immich<SharedLink>(`/shared-links/me?${q}`, token) : null;
+  let token: string | undefined, me: { status: number; body: SharedLink } | null = null;
+  try {
+    const login = await fetch(`${IMMICH}/shared-links/login?${q}`, { method: 'POST', headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ password }), signal: AbortSignal.timeout(15_000) });
+    if (login.status >= 500) throw new Error(`login ${login.status}`);
+    token = login.headers.getSetCookie().map((c) => c.match(/^immich_shared_link_token=([^;]+)/)?.[1]).find(Boolean);
+    me = token ? await immich<SharedLink>(`/shared-links/me?${q}`, token) : null;
+    if (me && me.status >= 500) throw new Error(`me ${me.status}`);
+  } catch (e) { tries.failed(address, link); throw e; } // Immich down: not a guess
   if (!token || me?.status !== 200 || !me.body?.key) {
     res.writeHead(401, { ...PAGE_HEADERS, 'cache-control': 'no-store' }).end(renderLocked(kind, value, true));
     return;
   }
+  tries.right(address, link);
   const key = me.body.key;
   // The old proxy keeps its own unlock in its own cookie; the visitor's cookies go along so earlier unlocks stay
   const old = await fetch(`${OLD_PROXY}/share/unlock`, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(15_000),
@@ -168,6 +189,27 @@ async function zip(key: string, req: IncomingMessage, res: ServerResponse) {
   stream(Readable.from(zipFrom(entries, from, open, zipCrcs)), res);
 }
 
+// Every spelling the old proxy's router would take for it (it ignores case, a trailing slash and %-escapes)
+const isOldUnlock = (url: string) => {
+  let p = url.split('?')[0];
+  try { p = decodeURIComponent(p); } catch { /* left as it is */ }
+  return p.toLowerCase().replace(/\/{2,}/g, '/').replace(/\/$/, '') === '/share/unlock';
+};
+/**
+ * The old proxy's own unlock (its password page posts here). It only keeps the password for later requests to check,
+ * so each one is counted as a try, right or wrong: without this it would be a way round the limit above.
+ */
+async function oldUnlock(req: IncomingMessage, res: ServerResponse) {
+  const raw = await readForm(req), json = /^application\/json\b/i.test(req.headers['content-type'] ?? '');
+  let key: unknown;
+  try { key = json ? JSON.parse(raw)?.key : new URLSearchParams(raw).get('key'); } catch { /* the old proxy answers it */ }
+  const wait = tries.begin(clientAddress(req, IP_HEADER), `key:${typeof key === 'string' ? key : ''}`);
+  if (wait) { tooMany(res, wait); return; }
+  const r = await fetch(`${OLD_PROXY}/share/unlock`, { method: 'POST', redirect: 'manual', body: raw, signal: AbortSignal.timeout(15_000),
+    headers: { 'content-type': req.headers['content-type'] ?? 'text/plain', ...(req.headers.cookie && { cookie: req.headers.cookie }) } });
+  res.writeHead(r.status, { 'cache-control': 'no-store', 'set-cookie': r.headers.getSetCookie() }).end(await r.text());
+}
+
 const HOP = new Set(['host', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'accept-encoding', 'content-length']);
 /** Hand the request to the old proxy as it is: range requests, zips and headers stream straight through. */
 async function passThrough(req: IncomingMessage, res: ServerResponse) {
@@ -213,6 +255,7 @@ createServer(async (req, res) => {
       return;
     }
     if (to.kind === 'unlock' && req.method === 'POST') { await unlock(req, res); return; }
+    if (req.method === 'POST' && isOldUnlock(req.url!)) { await oldUnlock(req, res); return; }
     if (to.kind === 'zip' && (req.method === 'GET' || req.method === 'HEAD')) { await zip(to.key, req, res); return; }
     if ((to.kind === 'slug' || to.kind === 'key') && (req.method === 'GET' || req.method === 'HEAD') && await sharePage(to.kind, to.value, req, res)) return;
     await passThrough(req, res);
