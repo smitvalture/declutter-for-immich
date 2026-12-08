@@ -60,7 +60,7 @@ async function sharePage(kind: 'slug' | 'key', value: string, req: IncomingMessa
 /** The password form: sign in with Immich, unlock the old proxy too (it serves the files), then back to the page. */
 async function unlock(req: IncomingMessage, res: ServerResponse) {
   let raw = '';
-  for await (const chunk of req) { raw += chunk; if (raw.length > 4096) throw new Error('form too large'); }
+  for await (const chunk of req) { raw += chunk; if (raw.length > 4096) throw Object.assign(new Error('form too large'), { status: 413 }); }
   const form = new URLSearchParams(raw), kind = form.get('kind'), value = form.get('value') ?? '', password = form.get('password') ?? '';
   if ((kind !== 'slug' && kind !== 'key') || !/^[A-Za-z0-9_-]{1,200}$/.test(value)) {
     res.writeHead(400, { 'content-type': 'text/plain' }).end('Bad request');
@@ -219,7 +219,7 @@ createServer(async (req, res) => {
   } catch (e) {
     // The kind of request only: addresses carry share keys, which are as good as the link itself
     const status = (e as { status?: number }).status;
-    if (status && status >= 400 && status < 500 && !res.headersSent) { res.writeHead(status === 401 || status === 403 ? 403 : 400, { 'content-type': 'text/plain' }).end('Not available'); return; }
+    if (status && status >= 400 && status < 500 && !res.headersSent) { res.writeHead(status === 401 || status === 403 ? 403 : status === 413 ? 413 : 400, { 'content-type': 'text/plain' }).end('Not available'); return; }
     console.error('share:', req.method, to.kind, (e as Error).message);
     if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain' }).end('The photos are unavailable right now. Try again in a minute.');
     else res.destroy();

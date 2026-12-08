@@ -10,6 +10,7 @@ export type Person = { id: string; name: string; enabled: boolean; isAdmin: bool
 
 const YEAR = 365 * 24 * 3600;
 const MAX_FAILS = 5, FAIL_WINDOW_MS = 15 * 60_000;
+const LOGIN_MAX_BYTES = 4096;
 const bearerToken = (req: IncomingMessage) => req.headers.authorization?.match(/^Bearer ([\w-]+)$/)?.[1];
 const meOf = (a: Account) => ({ name: a.name, isAdmin: a.isAdmin, enabled: a.enabled });
 
@@ -41,7 +42,7 @@ export function createApp({ accounts, auth, keyWorks, dbFileFor, handlerFor, peo
   };
 
   async function login(req: IncomingMessage, res: ServerResponse) {
-    const { email, password, client } = await readJson(req);
+    const { email, password, client } = await readJson(req, LOGIN_MAX_BYTES); // before sign-in: kept small
     const app = client === 'app'; // the native app keeps a token; the web app gets the cookie
     if (typeof email !== 'string' || typeof password !== 'string' || !email.trim() || !password) throw new HttpError(400, 'Email and password required');
     // Counted per account, not per address: behind tailscale serve every request comes from the same proxy, and
