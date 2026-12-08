@@ -1,0 +1,87 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { renderPage, renderMissing, route, shareView, type BucketAssets, type SharedLink } from '../share/view.ts';
+
+const link = (o: Partial<SharedLink> = {}): SharedLink => ({
+  key: 'KEY1', type: 'INDIVIDUAL', description: 'Shaadi Kiski Hai', slug: 'shaadi-kiski-hai', password: null,
+  allowDownload: true, allowUpload: false, expiresAt: null,
+  assets: [{ id: 'v1', type: 'VIDEO', width: 2160, height: 3840, duration: 26017, fileCreatedAt: '2026-12-07T23:33:11.74+00:00', isTrashed: false }],
+  ...o,
+});
+const bucket = (): BucketAssets => ({
+  id: ['a', 'b', 'c'], isImage: [true, false, true], ratio: [1.5, 0.5625, 1], duration: [null, 21675, null],
+  fileCreatedAt: ['2026-12-06T13:42:33', '2026-12-06T13:40:16', '2026-12-06T12:00:00'], isTrashed: [false, false, true],
+});
+
+test('route: share pages, our static files, and everything else to the old proxy', () => {
+  assert.deepEqual(route('/s/kankotri-lekhan'), { kind: 'slug', value: 'kankotri-lekhan' });
+  assert.deepEqual(route('/s/kankotri-lekhan/'), { kind: 'slug', value: 'kankotri-lekhan' });
+  assert.deepEqual(route('/share/LLOE0iOz-_9'), { kind: 'key', value: 'LLOE0iOz-_9' });
+  assert.deepEqual(route('/share-web/share.css'), { kind: 'static', value: 'share.css' });
+  assert.deepEqual(route('/share-web/share.js'), { kind: 'static', value: 'share.js' });
+  assert.deepEqual(route('/share-web/still/LLOE0i-_z/3d537033-47fe-4c0b-af59-1df9d45ed4fc'),
+    { kind: 'still', key: 'LLOE0i-_z', id: '3d537033-47fe-4c0b-af59-1df9d45ed4fc' });
+  for (const p of ['/', '/share/photo/K/a/original', '/share/K/download', '/share-web/../main.ts', '/share-web/x.ts', '/share-web/still/K/not-a-uuid', '/share-web/still/K/../x', '/s/a/b', '/share/static/4.2.0/style.css'])
+    assert.deepEqual(route(p), { kind: 'proxy' }, p);
+});
+
+test('shareView: one video share is a single item with its title, counts and download', () => {
+  const v = shareView(link())!;
+  assert.equal(v.title, 'Shaadi Kiski Hai');
+  assert.equal(v.single, true);
+  assert.deepEqual(v.items, [{ id: 'v1', video: true, ratio: 0.5625, duration: 26017, at: '2026-12-07T23:33:11.74+00:00' }]);
+  assert.equal(v.cover, 'v1');
+  assert.equal(v.summary, '1 video');
+  assert.equal(v.download, true);
+  assert.equal(v.uploadUrl, null);
+});
+
+test('shareView: an album lists its timeline (trashed left out), its cover, and an upload address', () => {
+  const v = shareView(link({ type: 'ALBUM', assets: [], allowUpload: true, description: '',
+    album: { albumName: "Smit's Kankotri", albumThumbnailAssetId: 'b' } }), [bucket()])!;
+  assert.equal(v.title, "Smit's Kankotri");
+  assert.equal(v.single, false);
+  assert.deepEqual(v.items.map((i) => [i.id, i.video, i.ratio]), [['a', false, 1.5], ['b', true, 0.5625]]);
+  assert.equal(v.cover, 'b');
+  assert.equal(v.summary, '1 photo · 1 video');
+  assert.equal(v.uploadUrl, '/upload/s/shaadi-kiski-hai/upload');
+  assert.equal(v.dates, '6 Dec 2026');
+});
+
+test('shareView: a cover that is not in the share falls back to the first item; dates span days', () => {
+  const b = bucket(); b.fileCreatedAt[1] = '2026-12-09T08:00:00';
+  const v = shareView(link({ type: 'ALBUM', assets: [], album: { albumName: 'X', albumThumbnailAssetId: 'zz' } }), [b])!;
+  assert.equal(v.cover, 'a');
+  assert.equal(v.dates, '6 – 9 Dec 2026');
+});
+
+test('shareView: password shares and empty shares are left to the old proxy', () => {
+  assert.equal(shareView(link({ password: 'x' })), null);
+  assert.equal(shareView(link({ assets: [] })), null);
+});
+
+test('shareView: download off hides it; upload by key when there is no slug', () => {
+  const v = shareView(link({ allowDownload: false, allowUpload: true, slug: null }))!;
+  assert.equal(v.download, false);
+  assert.equal(v.uploadUrl, '/upload/share/KEY1/upload');
+});
+
+test('renderPage: escapes the title and keeps the embedded data inert', () => {
+  const html = renderPage(shareView(link({ description: '</script><img src=x onerror=alert(1)> & "q"' }))!, 'https://share.example');
+  assert.ok(!html.includes('<img src=x'), 'title is escaped');
+  assert.ok(html.includes('&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt; &amp; &quot;q&quot;'));
+  const data = html.match(/<script type="application\/json" id="share-data">([^<]*)<\/script>/);
+  assert.ok(data, 'data block has no raw < inside');
+  assert.equal(JSON.parse(data[1]).title, '</script><img src=x onerror=alert(1)> & "q"');
+});
+
+test('renderPage: link previews show the title and cover on an absolute address', () => {
+  const html = renderPage(shareView(link())!, 'https://share.example');
+  assert.ok(html.includes('<meta property="og:title" content="Shaadi Kiski Hai">'));
+  assert.ok(html.includes('<meta property="og:image" content="https://share.example/share-web/still/KEY1/v1">'));
+  assert.ok(html.includes('<meta property="og:description" content="1 video">'));
+});
+
+test('renderMissing: a plain page with no data', () => {
+  assert.match(renderMissing(), /This link has expired or doesn.t exist/);
+});
