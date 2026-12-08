@@ -262,7 +262,7 @@ createServer(async (req, res) => {
   } catch (e) {
     // The kind of request only: addresses carry share keys, which are as good as the link itself
     const status = (e as { status?: number }).status;
-    if (status && status >= 400 && status < 500 && !res.headersSent) { res.writeHead(status === 401 || status === 403 ? 403 : 400, { 'content-type': 'text/plain' }).end('Not available'); return; }
+    if (status && status >= 400 && status < 500 && !res.headersSent) { res.writeHead(status === 401 || status === 403 ? 403 : status === 413 ? 413 : 400, { 'content-type': 'text/plain' }).end('Not available'); return; }
     console.error('share:', req.method, to.kind, (e as Error).message);
     if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain' }).end('The photos are unavailable right now. Try again in a minute.');
     else res.destroy();

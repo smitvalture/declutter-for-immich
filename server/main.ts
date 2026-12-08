@@ -87,14 +87,19 @@ let checkingNew = false;
 const checkNew = async () => {
   if (checkingNew) return;
   checkingNew = true;
-  await revalidate(accounts, (apiKey) => createImmich({ baseUrl: cfg.immichUrl, apiKey }).me()).catch((e) => console.error('revalidate failed:', e));
-  for (const a of enabled()) {
-    const { store, immich } = runtime(a);
-    await addNewPhotos({ store, immich, tz: cfg.tz })
-      .then((n) => { if (n) console.log(`new photos (${a.name}): added ${n}`); })
-      .catch((e) => console.error(`new-photo check failed (${a.name}):`, e instanceof Error ? e.message : e));
+  try {
+    await revalidate(accounts, (apiKey) => createImmich({ baseUrl: cfg.immichUrl, apiKey }).me()).catch((e) => console.error('revalidate failed:', e));
+    for (const a of enabled()) {
+      const { store, immich } = runtime(a);
+      await addNewPhotos({ store, immich, tz: cfg.tz })
+        .then((n) => { if (n) console.log(`new photos (${a.name}): added ${n}`); })
+        .catch((e) => console.error(`new-photo check failed (${a.name}):`, e instanceof Error ? e.message : e));
+    }
+  } catch (e) { // e.g. runtime() opening a database: logged, not an unhandled rejection
+    console.error('new-photo check failed:', e instanceof Error ? e.message : e);
+  } finally {
+    checkingNew = false; // otherwise one throw would stop every later check until a restart
   }
-  checkingNew = false;
 };
 checkNew();
 setInterval(checkNew, 15 * 60_000);
