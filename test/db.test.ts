@@ -16,7 +16,7 @@ test('config defaults', () => {
   assert.deepEqual(loadConfig({}), {
     immichUrl: 'http://immich-server:2283/api', apiKeyFile: '/run/secrets/immich_api_key',
     dbPath: '/data/declutter.db', accountsDb: '/data/accounts.db', port: 4747, dailyCap: 30, tz: 'UTC',
-    jellyfinUrl: 'http://host.docker.internal:8096', jellyfinKey: '', immichRoot: '/data/', hostMediaRoot: '',
+    jellyfinUrl: 'http://host.docker.internal:8096', jellyfinKey: '', immichRoot: '/data/', hostMediaRoot: '', shareHookSecret: '',
   });
   assert.equal(loadConfig({ JELLYFIN_API_KEY: ' k \n' }).jellyfinKey, 'k', 'key trimmed');
 });

@@ -134,7 +134,7 @@ async function shareUpload(body: unknown) {
 
 const auth = createImmichAuth({ baseUrl: cfg.immichUrl });
 createServer(createApp({
-  accounts, auth, dbFileFor, staticDir, onShareUpload: shareUpload,
+  accounts, auth, dbFileFor, staticDir, onShareUpload: shareUpload, shareHookSecret: cfg.shareHookSecret,
   keyWorks: (apiKey) => createImmich({ baseUrl: cfg.immichUrl, apiKey }).me().then(() => true, () => false),
   handlerFor: (a) => runtime(a).handler,
   people: () => accounts.all().map((a) => {

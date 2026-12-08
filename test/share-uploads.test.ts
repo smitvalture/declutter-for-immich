@@ -18,6 +18,8 @@ test('uploaderFrom: the sender from a stored upload name; null for anything else
   assert.equal(uploaderFrom('ipp_upload_,34,IMG_0042.jpg'), '', 'an empty name field');
   assert.equal(uploaderFrom('ipp_upload_IMG_0042.jpg'), '', 'no fields at all');
   assert.equal(uploaderFrom('IMG_0042.jpg'), null, 'not an upload from a share');
+  assert.equal(uploaderFrom(`ipp_upload_a\u202Eb-${'x'.repeat(60)},IMG.jpg`)?.length, 40, 'controls out, and kept short');
+  assert.equal(uploaderFrom('ipp_upload_a\u202Eb,IMG.jpg'), 'Ab');
 });
 
 test('uploadText: who added how many of what, to which album', () => {
@@ -73,24 +75,30 @@ test('store: uploads are kept once each and come back grouped by album and sende
   assert.deepEqual(st.shareUploadsAfter(4), { upTo: 4, groups: [] });
 });
 
-test('the hook: answered without signing in, from the upload service on the docker network, and handed over', async () => {
+test('the hook: only with the upload service’s secret, from the docker network, and handed over', async () => {
   const got: unknown[] = [];
-  const app = createApp({ accounts: openAccounts(':memory:'), staticDir: '/nonexistent', auth: {} as any, keyWorks: async () => true,
-    dbFileFor: () => ':memory:', handlerFor: () => () => {}, people: () => [], onShareUpload: async (b) => { got.push(b); } });
-  const server = createServer(app);
-  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
-  const port = (server.address() as any).port;
+  const app = (secret: string) => createApp({ accounts: openAccounts(':memory:'), staticDir: '/nonexistent', auth: {} as any, keyWorks: async () => true,
+    dbFileFor: () => ':memory:', handlerFor: () => () => {}, people: () => [], shareHookSecret: secret, onShareUpload: async (b) => { got.push(b); } });
+  const SECRET = 's3cret-0123456789abcdef0123456789';
+  const servers = [createServer(app(SECRET)), createServer(app(''))];
+  await Promise.all(servers.map((s) => new Promise<void>((r) => s.listen(0, '127.0.0.1', r))));
   // node:http, not fetch: fetch sends its own Host, and this is about a foreign one
-  const call = (method: string, path: string, body?: unknown) => new Promise<number>((done, fail) => {
-    const r = request({ port, method, path, headers: { host: 'declutter:4747', 'content-type': 'application/json' } }, (res) => { res.resume(); done(res.statusCode!); });
+  const call = (n: number, method: string, path: string, body?: unknown, auth?: string) => new Promise<number>((done, fail) => {
+    const r = request({ port: (servers[n].address() as any).port, method, path,
+      headers: { host: 'declutter:4747', 'content-type': 'application/json', ...(auth && { authorization: auth }) } }, (res) => { res.resume(); done(res.statusCode!); });
     r.on('error', fail);
     r.end(body === undefined ? undefined : JSON.stringify(body));
   });
   try {
-    assert.equal(await call('POST', '/api/hooks/share-upload', hook()), 200);
+    assert.equal(await call(0, 'POST', '/api/hooks/share-upload', hook(), `Bearer ${SECRET}`), 200);
     assert.deepEqual(got, [hook()]);
-    assert.equal(await call('GET', '/api/stats'), 403, 'everything else still checks the host');
-  } finally { server.close(); }
+    assert.equal(await call(0, 'POST', '/api/hooks/share-upload', hook()), 401, 'no secret');
+    assert.equal(await call(0, 'POST', '/api/hooks/share-upload', hook(), `Bearer ${SECRET}x`), 401, 'a wrong one');
+    assert.equal(await call(0, 'POST', '/api/hooks/share-upload', hook(), `Bearer ${SECRET.slice(0, -2)}é`), 401, 'same length in letters, not in bytes');
+    assert.equal(await call(1, 'POST', '/api/hooks/share-upload', hook(), 'Bearer '), 401, 'no secret set: the hook is off');
+    assert.equal(got.length, 1);
+    assert.equal(await call(0, 'GET', '/api/stats'), 403, 'everything else still checks the host');
+  } finally { servers.forEach((s) => s.close()); }
 });
 
 test('uploadsToShow (app): the first check only sets the mark; later ones show what came in since', () => {
