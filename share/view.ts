@@ -5,18 +5,20 @@ export type SharedLink = {
   key: string; type: 'ALBUM' | 'INDIVIDUAL'; description: string | null; slug: string | null; password: string | null;
   allowDownload: boolean; allowUpload: boolean; expiresAt: string | null;
   assets: { id: string; type: string; width?: number | null; height?: number | null; duration?: number | string | null;
-    fileCreatedAt: string; isTrashed?: boolean }[];
+    fileCreatedAt: string; isTrashed?: boolean; livePhotoVideoId?: string | null }[];
   album?: { albumName: string; albumThumbnailAssetId: string | null };
 };
 /** One `GET /timeline/bucket` reply: columns, one entry per asset. fileCreatedAt has no zone and is UTC. */
 export type BucketAssets = { id: string[]; isImage: boolean[]; ratio: number[]; duration: (number | null)[];
-  fileCreatedAt: string[]; isTrashed: boolean[] };
+  fileCreatedAt: string[]; isTrashed: boolean[]; livePhotoVideoId?: (string | null)[] };
 
-export type Item = { id: string; video: boolean; ratio: number; duration: number | null; at: string };
+/** motion: a Live Photo's moving part (its own asset id), when it has one. */
+export type Item = { id: string; video: boolean; ratio: number; duration: number | null; at: string; motion?: string };
 export type ShareView = { title: string; key: string; items: Item[]; cover: string; single: boolean; summary: string;
   dates: string; download: boolean; uploadUrl: string | null; expiresAt: string | null };
 
-export type Route = { kind: 'slug' | 'key' | 'static'; value: string } | { kind: 'still'; key: string; id: string } | { kind: 'proxy' };
+export type Route = { kind: 'slug' | 'key' | 'static'; value: string } | { kind: 'still' | 'motion'; key: string; id: string }
+  | { kind: 'unlock' } | { kind: 'proxy' };
 const STATIC = new Set(['share.css', 'share.js']);
 /** Which requests get the new pages; anything else (files, zips, old links) goes to the old proxy. */
 export function route(path: string): Route {
@@ -24,9 +26,10 @@ export function route(path: string): Route {
   if (m) return { kind: 'slug', value: m[1] };
   m = path.match(/^\/share\/([A-Za-z0-9_-]+)\/?$/);
   if (m && m[1] !== 'static') return { kind: 'key', value: m[1] };
-  // A still frame at preview size: the old proxy's /preview of a video is the whole video
-  m = path.match(/^\/share-web\/still\/([A-Za-z0-9_-]+)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/);
-  if (m) return { kind: 'still', key: m[1], id: m[2] };
+  // still: a frame at preview size (the old proxy's /preview of a video is the whole video). motion: a Live Photo's video.
+  m = path.match(/^\/share-web\/(still|motion)\/([A-Za-z0-9_-]+)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/);
+  if (m) return { kind: m[1] as 'still' | 'motion', key: m[2], id: m[3] };
+  if (path === '/share-web/unlock') return { kind: 'unlock' };
   m = path.match(/^\/share-web\/([a-z.]+)$/);
   if (m && STATIC.has(m[1])) return { kind: 'static', value: m[1] };
   return { kind: 'proxy' };
@@ -53,14 +56,16 @@ function dateSpan(items: Item[]) {
   return a.day === b.day ? `${a.day} ${a.month} ${a.year}` : `${a.day} – ${b.day} ${b.month} ${b.year}`;
 }
 
-/** The page for a share, or null for one the old proxy should keep handling (a password, nothing in it). */
+const withMotion = (it: Item, motion: string | null | undefined): Item => (motion ? { ...it, motion } : it);
+
+/** The page for a share (a password one once it's unlocked), or null for one with nothing in it. */
 export function shareView(link: SharedLink, buckets: BucketAssets[] = []): ShareView | null {
-  if (link.password) return null; // ponytail: the old proxy has the password form; build ours if passwords get used
   const items: Item[] = link.type === 'ALBUM'
-    ? buckets.flatMap((b) => b.id.map((id, i) => ({ id, video: !b.isImage[i], ratio: b.ratio[i] || 1, duration: b.duration[i] ?? null,
-      at: b.fileCreatedAt[i], trashed: b.isTrashed[i] }))).filter((i) => !i.trashed).map(({ trashed, ...i }) => i)
-    : link.assets.filter((a) => !a.isTrashed).map((a) => ({ id: a.id, video: a.type === 'VIDEO',
-      ratio: a.width && a.height ? +(a.width / a.height).toFixed(4) : 1, duration: a.type === 'VIDEO' ? ms(a.duration) : null, at: a.fileCreatedAt }));
+    ? buckets.flatMap((b) => b.id.map((id, i) => b.isTrashed[i] ? null : withMotion({ id, video: !b.isImage[i], ratio: b.ratio[i] || 1,
+      duration: b.duration[i] ?? null, at: b.fileCreatedAt[i] }, b.livePhotoVideoId?.[i]))).filter((i): i is Item => !!i)
+    : link.assets.filter((a) => !a.isTrashed).map((a) => withMotion({ id: a.id, video: a.type === 'VIDEO',
+      ratio: a.width && a.height ? +(a.width / a.height).toFixed(4) : 1, duration: a.type === 'VIDEO' ? ms(a.duration) : null,
+      at: a.fileCreatedAt }, a.livePhotoVideoId));
   if (!items.length) return null;
   const videos = items.filter((i) => i.video).length, photos = items.length - videos;
   const thumb = link.album?.albumThumbnailAssetId;
@@ -112,6 +117,18 @@ export function renderPage(v: ShareView, origin: string) {
 <script type="module" src="/share-web/share.js"></script>
 </body></html>`;
 }
+
+/** A password link: the form posts to share/main.ts, which signs the visitor in and sends them back here. No script needed. */
+export const renderLocked = (kind: 'slug' | 'key', value: string, wrong: boolean) => `${head('Enter the password')}
+<body class="missing"><main class="empty">
+  <h1>This link has a password</h1>
+  <p>${wrong ? 'That password didn’t work. Try again.' : 'Ask the person who shared it if you don’t have it.'}</p>
+  <form method="post" action="/share-web/unlock" class="unlock">
+    <input type="hidden" name="kind" value="${kind}"><input type="hidden" name="value" value="${esc(value)}">
+    <input type="password" name="password" autocomplete="current-password" aria-label="Password" placeholder="Password" required autofocus>
+    <button class="btn btn-primary" type="submit">Open</button>
+  </form>
+</main></body></html>`;
 
 export const renderMissing = () => `${head('Link not found')}
 <body class="missing"><main class="empty">

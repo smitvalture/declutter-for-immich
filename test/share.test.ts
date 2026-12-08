@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderPage, renderMissing, route, shareView, type BucketAssets, type SharedLink } from '../share/view.ts';
+import { renderPage, renderMissing, renderLocked, route, shareView, type BucketAssets, type SharedLink } from '../share/view.ts';
 
 const link = (o: Partial<SharedLink> = {}): SharedLink => ({
   key: 'KEY1', type: 'INDIVIDUAL', description: 'Shaadi Kiski Hai', slug: 'shaadi-kiski-hai', password: null,
@@ -9,7 +9,7 @@ const link = (o: Partial<SharedLink> = {}): SharedLink => ({
   ...o,
 });
 const bucket = (): BucketAssets => ({
-  id: ['a', 'b', 'c'], isImage: [true, false, true], ratio: [1.5, 0.5625, 1], duration: [null, 21675, null],
+  livePhotoVideoId: [null, null, null], id: ['a', 'b', 'c'], isImage: [true, false, true], ratio: [1.5, 0.5625, 1], duration: [null, 21675, null],
   fileCreatedAt: ['2026-12-06T13:42:33', '2026-12-06T13:40:16', '2026-12-06T12:00:00'], isTrashed: [false, false, true],
 });
 
@@ -21,7 +21,10 @@ test('route: share pages, our static files, and everything else to the old proxy
   assert.deepEqual(route('/share-web/share.js'), { kind: 'static', value: 'share.js' });
   assert.deepEqual(route('/share-web/still/LLOE0i-_z/3d537033-47fe-4c0b-af59-1df9d45ed4fc'),
     { kind: 'still', key: 'LLOE0i-_z', id: '3d537033-47fe-4c0b-af59-1df9d45ed4fc' });
-  for (const p of ['/', '/share/photo/K/a/original', '/share/K/download', '/share-web/../main.ts', '/share-web/x.ts', '/share-web/still/K/not-a-uuid', '/share-web/still/K/../x', '/s/a/b', '/share/static/4.2.0/style.css'])
+  assert.deepEqual(route('/share-web/motion/K-1/3d537033-47fe-4c0b-af59-1df9d45ed4fc'),
+    { kind: 'motion', key: 'K-1', id: '3d537033-47fe-4c0b-af59-1df9d45ed4fc' });
+  assert.deepEqual(route('/share-web/unlock'), { kind: 'unlock' });
+  for (const p of ['/', '/share/photo/K/a/original', '/share-web/motion/K/x', '/share/K/download', '/share-web/../main.ts', '/share-web/x.ts', '/share-web/still/K/not-a-uuid', '/share-web/still/K/../x', '/s/a/b', '/share/static/4.2.0/style.css'])
     assert.deepEqual(route(p), { kind: 'proxy' }, p);
 });
 
@@ -55,9 +58,28 @@ test('shareView: a cover that is not in the share falls back to the first item; 
   assert.equal(v.dates, '6 – 9 Dec 2026');
 });
 
-test('shareView: password shares and empty shares are left to the old proxy', () => {
-  assert.equal(shareView(link({ password: 'x' })), null);
+test('shareView: empty shares are left to the old proxy; an unlocked password share is shown', () => {
   assert.equal(shareView(link({ assets: [] })), null);
+  assert.equal(shareView(link({ password: 'x' }))?.title, 'Shaadi Kiski Hai');
+});
+
+test('shareView: a Live Photo keeps its moving part, from an album or a single share', () => {
+  const b = { ...bucket(), livePhotoVideoId: ['m1', null, null] };
+  const v = shareView(link({ type: 'ALBUM', assets: [], album: { albumName: 'X', albumThumbnailAssetId: null } }), [b])!;
+  assert.equal(v.items[0].motion, 'm1');
+  assert.equal('motion' in v.items[1], false, 'no key when there is none');
+  const one = shareView(link({ assets: [{ id: 'p', type: 'IMAGE', width: 4, height: 3, fileCreatedAt: '2026-12-06T10:00:00Z', livePhotoVideoId: 'm2' }] }))!;
+  assert.equal(one.items[0].motion, 'm2');
+});
+
+test('renderLocked: a password form for this link, saying when the last try was wrong', () => {
+  const html = renderLocked('slug', 'kankotri-lekhan', false);
+  assert.match(html, /<form method="post" action="\/share-web\/unlock"/);
+  assert.match(html, /name="kind" value="slug"/);
+  assert.match(html, /name="value" value="kankotri-lekhan"/);
+  assert.match(html, /type="password" name="password"/);
+  assert.doesNotMatch(html, /didn.t work/);
+  assert.match(renderLocked('key', 'K', true), /That password didn’t work/);
 });
 
 test('shareView: download off hides it; upload by key when there is no slug', () => {

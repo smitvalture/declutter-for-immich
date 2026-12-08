@@ -1,4 +1,5 @@
-// The share page: justified grid, full-screen viewer (Back, Esc and ✕ all close it) and the "Add photos" sheet.
+// The share page: justified grid (tap to view, or choose several to download), full-screen viewer (Back, Esc, ✕ and a
+// swipe down all close it; pinch or double-tap to zoom), Save to phone, Live Photos, and the "Add photos" sheet.
 const data = JSON.parse(document.getElementById('share-data').textContent);
 const { key, items } = data;
 const $ = (tag, attrs = {}, ...kids) => {
@@ -17,6 +18,7 @@ const ICON = {
   share: '<path d="M12 15V4m0 0L8 8m4-4 4 4M6 12v6a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2v-6"/>', plus: '<path d="M12 5v14M5 12h14"/>',
   play: '<path d="M8 5.5v13l10.5-6.5z" fill="currentColor"/>', left: '<path d="m15 18-6-6 6-6"/>', right: '<path d="m9 18 6-6-6-6"/>',
   up: '<path d="M7 16a4 4 0 0 1-.9-7.9A5.5 5.5 0 0 1 16.8 7 4.5 4.5 0 0 1 17 16M12 12v9m0-9-3 3m3-3 3 3"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>', live: '<circle cx="12" cy="12" r="3" fill="currentColor"/><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="9.5" stroke-dasharray="1.5 2.6"/>',
 };
 const icon = (name) => {
   const t = document.createElement('template');
@@ -26,10 +28,84 @@ const icon = (name) => {
 const url = {
   thumb: (id) => `/share/photo/${key}/${id}/thumbnail`, preview: (id) => `/share/photo/${key}/${id}/preview`, still: (id) => `/share-web/still/${key}/${id}`,
   video: (id) => `/share/video/${key}/${id}`, original: (id) => `/share/photo/${key}/${id}/original`, zip: `/share/${key}/download`,
+  motion: (id) => `/share-web/motion/${key}/${id}`,
 };
 const clock = (ms) => { const s = Math.round(ms / 1000); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
 const canShare = !!navigator.share;
 const shareLink = (href = location.href) => navigator.share({ title: data.title, url: href }).catch(() => {});
+
+/* A short message at the bottom; inside the viewer while it's open, so it shows above it */
+let toastEl, toastTimer;
+function toast(text, ms = 2600) {
+  toastEl ??= $('div', { class: 'toast', role: 'status' });
+  (viewer?.open ? viewer : document.body).append(toastEl);
+  toastEl.textContent = text; toastEl.hidden = !text;
+  clearTimeout(toastTimer);
+  if (ms) toastTimer = setTimeout(() => { toastEl.hidden = true; }, ms);
+}
+
+/* Save to phone: the original goes to the phone's own share sheet, which has Save to Photos, WhatsApp and the rest.
+   Phones only allow that sheet right after a tap, so a slow download asks for a second tap. */
+const canSaveFiles = data.download && !!navigator.canShare?.({ files: [new File(['x'], 'x.jpg', { type: 'image/jpeg' })] });
+const ready = new Map(); // the last file fetched, kept for that second tap
+const MAX_HELD = 400 * 1024 * 1024; // ponytail: a bigger file stays a plain download rather than sit in the phone's memory
+let saving = false;
+async function saveToPhone(it) {
+  if (saving) return;
+  saving = true;
+  try {
+    let file = ready.get(it.id);
+    if (!file) {
+      const r = await fetch(url.original(it.id));
+      if (!r.ok || !r.body) throw new Error('fetch');
+      const total = +r.headers.get('content-length') || 0;
+      if (total > MAX_HELD) { r.body.cancel(); location.href = url.original(it.id); return; }
+      const parts = [];
+      let got = 0;
+      for (const reader = r.body.getReader(); ;) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        parts.push(value); got += value.length;
+        toast(total ? `Getting the original… ${Math.round((got / total) * 100)}%` : 'Getting the original…', 0);
+      }
+      const name = decodeURIComponent(r.headers.get('content-disposition')?.match(/filename\*?=(?:UTF-8'')?"?([^";]+)/i)?.[1] ?? '')
+        || `${it.id}.${it.video ? 'mp4' : 'jpg'}`;
+      file = new File(parts, name, { type: r.headers.get('content-type')?.split(';')[0] || '' });
+      ready.clear(); ready.set(it.id, file);
+    }
+    toast('');
+    try {
+      await navigator.share({ files: [file] });
+      ready.delete(it.id);
+    } catch (e) {
+      if (e.name === 'NotAllowedError') toast('Ready. Tap Save again.', 6000);
+      else if (e.name !== 'AbortError') location.href = url.original(it.id); // this phone won't take the file: download it
+    }
+  } catch {
+    toast('Couldn’t get it. Try again.');
+  } finally {
+    saving = false;
+  }
+}
+
+/* Live Photos: the still, with its few seconds of video one tap away */
+function addLive(box, it) {
+  if (!it.motion) return;
+  const btn = $('button', { class: 'live-btn', type: 'button', 'aria-label': 'Play Live Photo' }, icon('live'), 'LIVE');
+  btn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    let v = box.querySelector('.live-v');
+    if (!v) {
+      v = $('video', { class: 'live-v', src: url.motion(it.motion), playsinline: true, preload: 'auto' });
+      v.addEventListener('ended', () => box.classList.remove('playing'));
+      box.append(v);
+    }
+    v.currentTime = 0;
+    box.classList.add('playing');
+    v.play().catch(() => box.classList.remove('playing'));
+  });
+  box.append(btn);
+}
 
 /* Buttons in the cover and the top bar */
 const actions = document.getElementById('actions'), barActions = document.getElementById('bar-actions');
@@ -51,7 +127,10 @@ if (data.single) {
     ? $('video', { src: url.video(it.id), poster: url.still(it.id), controls: true, playsinline: true, preload: 'metadata' })
     : $('img', { src: url.preview(it.id), alt: data.title });
   const eyebrow = document.querySelector('.eyebrow').cloneNode(true);
-  main.append($('div', { class: 'stage', style: `--ratio:${it.ratio}` }, media), $('div', { class: 'single-text' }, eyebrow, $('h1', {}, data.title), actions));
+  const stage = $('div', { class: 'stage', style: `--ratio:${it.ratio}` }, media);
+  addLive(stage, it);
+  if (canSaveFiles) actions.children[0].after($('button', { class: 'btn btn-glass', type: 'button', onclick: () => saveToPhone(it) }, icon('share'), 'Save to phone'));
+  main.append(stage, $('div', { class: 'single-text' }, eyebrow, $('h1', {}, data.title), actions));
 } else {
   /* Grid: fill each row to the width; the last row keeps the target height */
   const layout = () => {
@@ -72,9 +151,44 @@ if (data.single) {
   };
   const tile = (it, i, w) => {
     const img = $('img', { src: url.thumb(it.id), alt: '', loading: 'lazy', decoding: 'async', onload: (e) => e.target.classList.add('in') });
-    return $('button', { class: 'tile', type: 'button', style: `flex:0 0 ${w.toFixed(1)}px`, 'aria-label': `${it.video ? 'Video' : 'Photo'} ${i + 1} of ${items.length}`,
-      onclick: () => openViewer(i) }, img, it.video ? $('span', { class: 'badge' }, icon('play'), it.duration ? clock(it.duration) : '') : '');
+    const t = $('button', { class: 'tile', type: 'button', style: `flex:0 0 ${w.toFixed(1)}px`, 'aria-label': `${it.video ? 'Video' : 'Photo'} ${i + 1} of ${items.length}`,
+      'aria-pressed': selecting ? String(chosen.has(it.id)) : null, 'data-id': it.id,
+      onclick: () => (selecting ? pick(t, it.id) : openViewer(i)) }, img, $('span', { class: 'tick' }, icon('check')),
+      it.video ? $('span', { class: 'badge' }, icon('play'), it.duration ? clock(it.duration) : '') : '');
+    return t;
   };
+
+  /* Choose several: tap tiles, then Download makes a zip of just those (the old proxy builds it) */
+  const chosen = new Set();
+  let selecting = false;
+  const chosenCount = $('span', { class: 'sel-count' });
+  const getChosen = $('button', { class: 'btn btn-primary', type: 'button', onclick: () => {
+    const form = $('form', { method: 'post', action: `/share/${key}/download` },
+      $('input', { type: 'hidden', name: 'assets', value: JSON.stringify(items.map((it) => it.id).filter((id) => chosen.has(id))) }));
+    document.body.append(form); form.submit(); form.remove();
+  } }, icon('down'), 'Download');
+  const selectBar = $('div', { class: 'select-bar', hidden: true },
+    $('button', { class: 'btn btn-glass', type: 'button', onclick: () => setSelecting(false) }, 'Cancel'), chosenCount, getChosen);
+  document.body.append(selectBar);
+  const counted = () => { chosenCount.textContent = chosen.size ? `${chosen.size} chosen` : 'Tap photos to choose'; getChosen.disabled = !chosen.size; };
+  function pick(t, id) {
+    chosen.has(id) ? chosen.delete(id) : chosen.add(id);
+    t.setAttribute('aria-pressed', String(chosen.has(id)));
+    counted();
+  }
+  function setSelecting(on) {
+    selecting = on;
+    if (!on) chosen.clear();
+    document.body.classList.toggle('selecting', on);
+    selectBar.hidden = !on;
+    main.querySelectorAll('.tile').forEach((t) => (on ? t.setAttribute('aria-pressed', 'false') : t.removeAttribute('aria-pressed')));
+    counted();
+  }
+  addEventListener('keydown', (e) => { if (e.key === 'Escape' && selecting && !viewer?.open) setSelecting(false); });
+  if (data.download && items.length > 1) {
+    actions.append($('button', { class: 'btn btn-glass', type: 'button', onclick: () => setSelecting(true) }, icon('check'), 'Select'));
+    barActions.append($('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Select', onclick: () => setSelecting(true) }, icon('check')));
+  }
   layout();
   let w = innerWidth;
   addEventListener('resize', () => { if (Math.abs(innerWidth - w) > 20) { w = innerWidth; layout(); } });
@@ -99,11 +213,13 @@ function buildViewer() {
   viewer = $('dialog', { class: 'viewer', 'aria-label': data.title },
     $('div', { class: 'v-top' },
       $('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Close', onclick: closeViewer }, icon('x')), count,
-      canShare ? $('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Share', onclick: () => shareLink() }, icon('share')) : '', dl),
+      canSaveFiles ? $('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Save to phone', onclick: () => saveToPhone(items[at]) }, icon('share'))
+        : canShare ? $('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Share', onclick: () => shareLink() }, icon('share')) : '', dl),
     prev, next, track);
   viewer.addEventListener('cancel', (e) => { e.preventDefault(); closeViewer(); });
   viewer.addEventListener('keydown', (e) => { if (e.key === 'ArrowLeft') go(at - 1); if (e.key === 'ArrowRight') go(at + 1); });
-  track.addEventListener('click', (e) => { if (!e.target.closest('video')) viewer.classList.toggle('chrome-off'); });
+  track.addEventListener('click', (e) => { if (!e.target.closest('video') && !gestured) viewer.classList.toggle('chrome-off'); });
+  gestures();
   let t;
   track.addEventListener('scroll', () => { clearTimeout(t); t = setTimeout(() => show(Math.round(track.scrollLeft / track.clientWidth)), 80); });
   viewer.prevBtn = prev; viewer.nextBtn = next;
@@ -114,12 +230,94 @@ function fill(i) {
   if (!slide || slide.firstChild) return;
   slide.append(it.video
     ? $('video', { src: url.video(it.id), poster: url.still(it.id), controls: true, playsinline: true, preload: 'metadata' })
-    : $('img', { src: url.preview(it.id), alt: `Photo ${i + 1}` }));
+    : $('img', { src: url.preview(it.id), alt: `Photo ${i + 1}`, draggable: 'false' }));
+  addLive(slide, it);
+}
+
+/* Viewer gestures. Sideways swipes are the browser's own scrolling; these are the rest: pinch or double-tap to zoom,
+   drag to look around a zoomed photo, and drag a photo down (or up) to close. */
+const zoom = { s: 1, x: 0, y: 0 };
+let gestured = false; // the last touch was a gesture, not a tap: don't toggle the buttons
+function setZoom(s, x = 0, y = 0) {
+  const img = track.children[at]?.querySelector(':scope > img');
+  if (!img) return;
+  s = Math.min(4, Math.max(1, s));
+  // keep the photo covering the screen: it can't be dragged past its own edges
+  const mx = Math.max(0, (img.offsetWidth * s - track.clientWidth) / 2), my = Math.max(0, (img.offsetHeight * s - track.clientHeight) / 2);
+  Object.assign(zoom, { s, x: s === 1 ? 0 : Math.min(mx, Math.max(-mx, x)), y: s === 1 ? 0 : Math.min(my, Math.max(-my, y)) });
+  img.style.transform = s === 1 ? '' : `translate(${zoom.x}px, ${zoom.y}px) scale(${s})`;
+  viewer.classList.toggle('zoomed', s > 1);
+}
+function gestures() {
+  const pts = new Map();
+  let from = null, lastTap = { t: 0, x: 0, y: 0 }, closing = false;
+  const media = () => track.children[at]?.firstElementChild;
+  const centre = () => { const r = track.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+  const begin = () => {
+    const p = [...pts.values()];
+    from = { p, s: zoom.s, x: zoom.x, y: zoom.y, d: p.length > 1 ? Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) : 0,
+      mid: p.length > 1 ? [(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2] : p[0] };
+  };
+  const settle = (el) => { el.style.transition = 'transform .2s'; el.style.transform = ''; viewer.style.background = '';
+    setTimeout(() => { el.style.transition = ''; }, 220); };
+  track.addEventListener('pointerdown', (e) => {
+    if (e.target.closest('video, button') || (e.pointerType === 'mouse' && e.button !== 0)) return;
+    pts.set(e.pointerId, [e.clientX, e.clientY]);
+    if (pts.size === 1) gestured = false;
+    begin();
+  });
+  track.addEventListener('pointermove', (e) => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, [e.clientX, e.clientY]);
+    const p = [...pts.values()], img = track.children[at]?.querySelector(':scope > img');
+    if (p.length === 2 && from.d && img) { // pinch, around the point between the fingers
+      gestured = true;
+      const s = from.s * Math.hypot(p[0][0] - p[1][0], p[0][1] - p[1][1]) / from.d, [cx, cy] = centre();
+      const mid = [(p[0][0] + p[1][0]) / 2, (p[0][1] + p[1][1]) / 2], k = Math.min(4, Math.max(1, s)) / from.s;
+      setZoom(s, mid[0] - cx - (from.mid[0] - cx - from.x) * k, mid[1] - cy - (from.mid[1] - cy - from.y) * k);
+      return;
+    }
+    if (p.length !== 1) return;
+    const dx = e.clientX - from.p[0][0], dy = e.clientY - from.p[0][1];
+    if (Math.hypot(dx, dy) > 8) gestured = true;
+    if (zoom.s > 1) { setZoom(zoom.s, from.x + dx, from.y + dy); return; }
+    if (!closing && Math.abs(dy) > 12 && Math.abs(dy) > Math.abs(dx) * 1.2) closing = true;
+    if (closing && media()) {
+      media().style.transform = `translateY(${dy}px) scale(${1 - Math.min(Math.abs(dy) / innerHeight, 1) * 0.25})`;
+      viewer.style.background = `rgba(0,0,0,${1 - Math.min(Math.abs(dy) / (innerHeight * 0.6), 0.85)})`;
+    }
+  });
+  const end = (e) => {
+    if (!pts.has(e.pointerId)) return;
+    const [x, y] = pts.get(e.pointerId);
+    pts.delete(e.pointerId);
+    if (pts.size) { begin(); return; } // one finger lifted from a pinch: carry on with the other
+    if (closing) {
+      closing = false;
+      const dy = y - from.p[0][1];
+      if (e.type === 'pointerup' && Math.abs(dy) > 110) { closeViewer(); media() && (media().style.transform = ''); viewer.style.background = ''; }
+      else if (media()) settle(media());
+      return;
+    }
+    if (e.type !== 'pointerup' || gestured || e.pointerType === 'mouse') return;
+    const now = Date.now(); // double tap: zoom in there, or back out
+    if (now - lastTap.t < 300 && Math.hypot(x - lastTap.x, y - lastTap.y) < 30) { toggleZoom(x, y); lastTap.t = 0; gestured = true; }
+    else lastTap = { t: now, x, y };
+  };
+  const toggleZoom = (x, y) => {
+    if (zoom.s > 1) return setZoom(1);
+    const [cx, cy] = centre();
+    setZoom(2.5, -(x - cx) * 1.5, -(y - cy) * 1.5);
+  };
+  track.addEventListener('pointerup', end);
+  track.addEventListener('pointercancel', end);
+  track.addEventListener('dblclick', (e) => { if (!e.target.closest('video, button')) toggleZoom(e.clientX, e.clientY); });
 }
 function show(i) {
+  if (i !== at && zoom.s > 1) setZoom(1);
   at = Math.max(0, Math.min(items.length - 1, i));
   [at - 1, at, at + 1].forEach(fill);
-  track.querySelectorAll('video').forEach((v) => { if (v.parentNode !== track.children[at]) v.pause(); });
+  track.querySelectorAll('video').forEach((v) => { if (v.parentNode !== track.children[at]) { v.pause(); v.parentNode.classList.remove('playing'); } });
   count.textContent = `${at + 1} of ${items.length}`;
   if (dl) dl.href = url.original(items[at].id);
   viewer.prevBtn.hidden = at === 0; viewer.nextBtn.hidden = at === items.length - 1;
@@ -139,6 +337,7 @@ function closeViewer() {
   hideViewer();
 }
 function hideViewer() {
+  if (zoom.s > 1) setZoom(1);
   track.querySelectorAll('video').forEach((v) => v.pause());
   viewer.close();
   history.replaceState(null, '', location.pathname + location.search);

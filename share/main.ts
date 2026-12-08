@@ -1,11 +1,11 @@
 // Public share pages (share.smitvalture.in/s/...): our gallery, viewer and upload sheet in front of immich-public-proxy.
-// No API key: Immich is asked with the visitor's own share slug or key. Files, zips, password shares and anything
-// else pass through to the old proxy untouched. Run from the declutter image: node share/main.ts
+// No API key: Immich is asked with the visitor's own share slug or key (and, for a password link, the sign-in the
+// visitor got with that password). Files, zips and anything else pass through to the old proxy untouched. Run from the declutter image: node share/main.ts
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
 import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { stream } from '../server/http.ts';
-import { renderMissing, renderPage, route, shareView, type BucketAssets, type Route, type SharedLink } from './view.ts';
+import { renderLocked, renderMissing, renderPage, route, shareView, type BucketAssets, type Route, type SharedLink } from './view.ts';
 
 const IMMICH = (process.env.IMMICH_URL ?? 'http://immich-server:2283').replace(/\/+$/, '') + '/api';
 const OLD_PROXY = (process.env.IPP_URL ?? 'http://ipp:3000').replace(/\/+$/, '');
@@ -20,35 +20,73 @@ const PAGE_HEADERS = {
     "media-src 'self' blob:; style-src 'self'; script-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'",
 };
 
-async function immich<T>(path: string): Promise<{ status: number; body: T }> {
-  const r = await fetch(IMMICH + path, { signal: AbortSignal.timeout(15_000) });
+async function immich<T>(path: string, token?: string): Promise<{ status: number; body: T }> {
+  const r = await fetch(IMMICH + path, { headers: unlocked(token), signal: AbortSignal.timeout(15_000) });
   return { status: r.status, body: await r.json().catch(() => null) as T };
 }
 
+/* Password links: Immich's sign-in for a link (a token) is kept in the visitor's own cookie, one per slug or key */
+const UNLOCK_HOURS = 1; // as long as the old proxy keeps its own unlock
+const unlocked = (token?: string): Record<string, string> => (token ? { cookie: `immich_shared_link_token=${token}` } : {});
+const tokenFor = (req: IncomingMessage, value: string) =>
+  req.headers.cookie?.split(/;\s*/).find((c) => c.startsWith(`su_${value}=`))?.slice(value.length + 4) || undefined;
+const unlockCookie = (value: string, token: string) =>
+  `su_${value}=${token}; Max-Age=${UNLOCK_HOURS * 3600}; Path=/; HttpOnly; Secure; SameSite=Lax`;
+
 /** The page for /s/<slug> or /share/<key>: true when answered, false to leave it to the old proxy. */
-async function sharePage(kind: 'slug' | 'key', value: string, res: ServerResponse): Promise<boolean> {
-  const q = `${kind}=${encodeURIComponent(value)}`;
-  const me = await immich<SharedLink & { message?: string; album?: { id: string } }>(`/shared-links/me?${q}`);
+async function sharePage(kind: 'slug' | 'key', value: string, req: IncomingMessage, res: ServerResponse): Promise<boolean> {
+  const q = `${kind}=${encodeURIComponent(value)}`, token = tokenFor(req, value);
+  const me = await immich<SharedLink & { message?: string; album?: { id: string } }>(`/shared-links/me?${q}`, token);
   if (me.status === 401 && /invalid share/i.test(me.body?.message ?? '')) {
     res.writeHead(404, PAGE_HEADERS).end(renderMissing());
     return true;
   }
-  if (me.status !== 200 || !me.body) return false; // a password, or Immich is down: the old proxy has pages for both
+  if (me.status === 401) { // a password link, not signed in (or the sign-in ran out)
+    res.writeHead(401, { ...PAGE_HEADERS, 'cache-control': 'no-store' }).end(renderLocked(kind, value, false));
+    return true;
+  }
+  if (me.status !== 200 || !me.body) return false; // Immich is down: the old proxy says so
   const buckets: BucketAssets[] = [];
   if (me.body.type === 'ALBUM' && me.body.album) {
     const album = `albumId=${me.body.album.id}&${q}`;
-    const list = await immich<{ timeBucket: string }[]>(`/timeline/buckets?${album}`);
+    const list = await immich<{ timeBucket: string }[]>(`/timeline/buckets?${album}`, token);
     if (list.status !== 200 || !Array.isArray(list.body)) return false;
-    for (const b of list.body) {
-      const r = await immich<BucketAssets>(`/timeline/bucket?${album}&timeBucket=${encodeURIComponent(b.timeBucket)}`);
-      if (r.status !== 200) return false;
-      buckets.push(r.body);
-    }
+    const months = await Promise.all(list.body.map((b) => immich<BucketAssets>(`/timeline/bucket?${album}&timeBucket=${encodeURIComponent(b.timeBucket)}`, token)));
+    if (months.some((r) => r.status !== 200)) return false;
+    buckets.push(...months.map((r) => r.body));
   }
   const view = shareView(me.body, buckets);
   if (!view) return false;
-  res.writeHead(200, PAGE_HEADERS).end(renderPage(view, ORIGIN));
+  // A password link's page is the visitor's own: never kept by a cache
+  res.writeHead(200, token ? { ...PAGE_HEADERS, 'cache-control': 'private, no-store' } : PAGE_HEADERS).end(renderPage(view, ORIGIN));
   return true;
+}
+
+/** The password form: sign in with Immich, unlock the old proxy too (it serves the files), then back to the page. */
+async function unlock(req: IncomingMessage, res: ServerResponse) {
+  let raw = '';
+  for await (const chunk of req) { raw += chunk; if (raw.length > 4096) throw new Error('form too large'); }
+  const form = new URLSearchParams(raw), kind = form.get('kind'), value = form.get('value') ?? '', password = form.get('password') ?? '';
+  if ((kind !== 'slug' && kind !== 'key') || !/^[A-Za-z0-9_-]{1,200}$/.test(value)) {
+    res.writeHead(400, { 'content-type': 'text/plain' }).end('Bad request');
+    return;
+  }
+  const q = `${kind}=${encodeURIComponent(value)}`;
+  const login = await fetch(`${IMMICH}/shared-links/login?${q}`, { method: 'POST', headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ password }), signal: AbortSignal.timeout(15_000) });
+  const token = login.headers.getSetCookie().map((c) => c.match(/^immich_shared_link_token=([^;]+)/)?.[1]).find(Boolean);
+  const me = token ? await immich<SharedLink>(`/shared-links/me?${q}`, token) : null;
+  if (!token || me?.status !== 200 || !me.body?.key) {
+    res.writeHead(401, { ...PAGE_HEADERS, 'cache-control': 'no-store' }).end(renderLocked(kind, value, true));
+    return;
+  }
+  const key = me.body.key;
+  // The old proxy keeps its own unlock in its own cookie; the visitor's cookies go along so earlier unlocks stay
+  const old = await fetch(`${OLD_PROXY}/share/unlock`, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(15_000),
+    headers: { 'content-type': 'application/json', ...(req.headers.cookie && { cookie: req.headers.cookie }) }, body: JSON.stringify({ key, password }) });
+  const page = kind === 'slug' ? `/s/${value}` : `/share/${value}`;
+  res.writeHead(303, { location: page, 'cache-control': 'no-store',
+    'set-cookie': [...new Set([value, key])].map((v) => unlockCookie(v, token)).concat(old.headers.getSetCookie()) }).end();
 }
 
 const HOP = new Set(['host', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'accept-encoding', 'content-length']);
@@ -82,15 +120,21 @@ createServer(async (req, res) => {
       res.writeHead(200, { 'content-type': TYPES[to.value.split('.').pop()!], 'cache-control': 'public, max-age=300' }).end(files[to.value]);
       return;
     }
-    if (to.kind === 'still') {
-      // Immich checks the asset is in this share; the key is the visitor's own, from the address
-      const r = await fetch(`${IMMICH}/assets/${to.id}/thumbnail?size=preview&key=${encodeURIComponent(to.key)}`, { signal: AbortSignal.timeout(30_000) });
-      res.writeHead(r.status, { 'content-type': r.headers.get('content-type') ?? 'application/octet-stream',
-        'cache-control': r.ok ? 'public, max-age=86400' : 'no-store' });
-      if (r.body) stream(Readable.fromWeb(r.body as any), res); else res.end();
+    if (to.kind === 'still' || to.kind === 'motion') {
+      // Immich checks the asset is in this share; the key (and any password sign-in) is the visitor's own
+      const token = tokenFor(req, to.key), key = encodeURIComponent(to.key);
+      const path = to.kind === 'still' ? `/assets/${to.id}/thumbnail?size=preview&key=${key}` : `/assets/${to.id}/video/playback?key=${key}`;
+      const range = to.kind === 'motion' && req.headers.range;
+      const r = await fetch(IMMICH + path, { headers: { ...unlocked(token), ...(range && { range }) }, signal: AbortSignal.timeout(30_000) });
+      const out: Record<string, string> = { 'content-type': r.headers.get('content-type') ?? 'application/octet-stream',
+        'cache-control': !r.ok ? 'no-store' : token ? 'private, max-age=3600' : 'public, max-age=86400' };
+      for (const h of ['content-length', 'content-range', 'accept-ranges']) { const v = r.headers.get(h); if (v) out[h] = v; }
+      res.writeHead(r.status, out);
+      if (r.body && req.method !== 'HEAD') stream(Readable.fromWeb(r.body as any), res); else res.end();
       return;
     }
-    if ((to.kind === 'slug' || to.kind === 'key') && (req.method === 'GET' || req.method === 'HEAD') && await sharePage(to.kind, to.value, res)) return;
+    if (to.kind === 'unlock' && req.method === 'POST') { await unlock(req, res); return; }
+    if ((to.kind === 'slug' || to.kind === 'key') && (req.method === 'GET' || req.method === 'HEAD') && await sharePage(to.kind, to.value, req, res)) return;
     await passThrough(req, res);
   } catch (e) {
     // The kind of request only: addresses carry share keys, which are as good as the link itself
