@@ -2,9 +2,11 @@
 // No API key: Immich is asked with the visitor's own share slug or key (and, for a password link, the sign-in the
 // visitor got with that password). Files, zips and anything else pass through to the old proxy untouched. Run from the declutter image: node share/main.ts
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import { createHash } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { stream } from '../server/http.ts';
+import { rangeStart, zipFrom, zipNames, zipSize, type Entry } from './zip.ts';
 import { renderLocked, renderMissing, renderPage, route, zipIds, shareView, type BucketAssets, type Route, type SharedLink } from './view.ts';
 
 const IMMICH = (process.env.IMMICH_URL ?? 'http://immich-server:2283').replace(/\/+$/, '') + '/api';
@@ -89,13 +91,56 @@ async function unlock(req: IncomingMessage, res: ServerResponse) {
     'set-cookie': [...new Set([value, key])].map((v) => unlockCookie(v, token)).concat(old.headers.getSetCookie()) }).end();
 }
 
+/** Checksums worked out for zips already sent, so a download that continues needn't read its earlier files again. */
+const zipCrcs = new Map<string, number>(); // ponytail: in memory; after a restart a continued download re-reads them
+
 /**
- * The chosen photos as one zip, for a plain link: the old proxy builds it from a form post, which a phone's download
- * manager can't repeat (it fetches the address again, without the form). The old proxy checks every id is in the share.
+ * The chosen photos as one zip, for a plain link (a phone's download manager fetches the address again, without any
+ * form). Built here, not by the old proxy, so it has a size (a progress bar) and can continue after a dropped
+ * connection. Immich, asked with the visitor's key, checks each photo is in the share and downloads are allowed.
  */
 async function zip(key: string, req: IncomingMessage, res: ServerResponse) {
   const ids = zipIds(new URL(req.url!, 'http://x').searchParams.get('ids'));
   if (!ids) { res.writeHead(400, { 'content-type': 'text/plain' }).end('Bad request'); return; }
+  const token = tokenFor(req, key), q = `key=${encodeURIComponent(key)}`;
+  const me = await immich<SharedLink & { album?: { albumName: string } }>(`/shared-links/me?${q}`, token);
+  const found: { name: string; date: string; size: number }[] = [];
+  for (let i = 0; i < ids.length; i += 20) { // 20 at a time: a choice can be 500 photos
+    found.push(...await Promise.all(ids.slice(i, i + 20).map(async (id) => {
+      const [a, head] = await Promise.all([
+        immich<{ originalFileName: string; localDateTime: string }>(`/assets/${id}?${q}`, token),
+        fetch(`${IMMICH}/assets/${id}/original?${q}`, { method: 'HEAD', headers: unlocked(token), signal: AbortSignal.timeout(15_000) })]);
+      const size = Number(head.headers.get('content-length'));
+      if (a.status !== 200 || !head.ok || !Number.isSafeInteger(size)) throw Object.assign(new Error('not downloadable'), { status: head.ok ? a.status : head.status });
+      return { name: a.body.originalFileName, date: a.body.localDateTime, size };
+    })));
+  }
+  const names = zipNames(found.map((f) => f.name));
+  const entries: Entry[] = found.map((f, i) => ({ id: ids[i], name: names[i], size: f.size, date: new Date(f.date) }));
+  const total = zipSize(entries);
+  if (total >= 2 ** 32 - 1) { await oldZip(key, ids, req, res); return; } // too big for a plain zip: no progress bar, but it works
+  const etag = `"z${createHash('sha256').update(JSON.stringify(entries)).digest('hex').slice(0, 24)}"`;
+  const from = rangeStart(req.headers.range, req.headers['if-range'] as string | undefined, etag, total);
+  if (from === null) { res.writeHead(416, { 'content-range': `bytes */${total}` }).end(); return; }
+  const title = (me.body?.description || me.body?.album?.albumName || 'Photos').replace(/[\\/:*?"<>|\p{Cc}]/gu, '').trim() || 'Photos';
+  res.writeHead(from ? 206 : 200, {
+    'content-type': 'application/zip', 'content-length': String(total - from), 'accept-ranges': 'bytes', etag,
+    'content-disposition': `attachment; filename*=UTF-8''${encodeURIComponent(title)}.zip`, 'cache-control': 'private, no-cache',
+    ...(from && { 'content-range': `bytes ${from}-${total - 1}/${total}` }),
+  });
+  if (req.method === 'HEAD') { res.end(); return; }
+  if (zipCrcs.size > 50_000) zipCrcs.clear();
+  const open = async (e: Entry) => {
+    const r = await fetch(`${IMMICH}/assets/${e.id}/original?${q}`, { headers: unlocked(token) });
+    if (!r.ok || !r.body) throw new Error(`original ${r.status}`);
+    return r.body as unknown as AsyncIterable<Uint8Array>;
+  };
+  // A failure part way cuts the download short; the phone can continue it from where it stopped
+  stream(Readable.from(zipFrom(entries, from, open, zipCrcs)), res);
+}
+
+/** The old proxy's zip, for a choice too big for ours: it checks every id is in the share. */
+async function oldZip(key: string, ids: string[], req: IncomingMessage, res: ServerResponse) {
   const r = await fetch(`${OLD_PROXY}/share/${key}/download`, { method: 'POST', body: new URLSearchParams({ assets: JSON.stringify(ids) }),
     headers: { 'accept-encoding': 'identity', ...(req.headers.cookie && { cookie: req.headers.cookie }) } }); // the cookie: a password link's unlock
   const out: Record<string, string> = { 'cache-control': 'no-store' };
@@ -154,6 +199,8 @@ createServer(async (req, res) => {
     await passThrough(req, res);
   } catch (e) {
     // The kind of request only: addresses carry share keys, which are as good as the link itself
+    const status = (e as { status?: number }).status;
+    if (status && status >= 400 && status < 500 && !res.headersSent) { res.writeHead(status === 401 || status === 403 ? 403 : 400, { 'content-type': 'text/plain' }).end('Not available'); return; }
     console.error('share:', req.method, to.kind, (e as Error).message);
     if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain' }).end('The photos are unavailable right now. Try again in a minute.');
     else res.destroy();
