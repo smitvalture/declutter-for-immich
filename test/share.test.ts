@@ -118,3 +118,11 @@ test('zipIds: the chosen photos from a download link, only well-formed and not t
   assert.equal(zipIds(`${a},../x`), null);
   assert.equal(zipIds(Array(501).fill(0).map((_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`).join(',')), null, 'more than 500');
 });
+
+test('pages ask for this release’s script and styles: Cloudflare keeps them 4 hours, so the address changes when they do', () => {
+  for (const html of [renderPage(shareView(link({}))!, 'https://share.example'), renderMissing(), renderLocked('key', 'K', false)]) {
+    assert.match(html, /href="\/share-web\/share\.css\?v=[0-9a-f]{8}"/);
+  }
+  assert.match(renderPage(shareView(link({}))!, 'https://share.example'), /src="\/share-web\/share\.js\?v=[0-9a-f]{8}"/);
+  assert.deepEqual(route('/share-web/share.js'), { kind: 'static', value: 'share.js' }, 'the tag is in the query, the path is the same');
+});

@@ -1,4 +1,10 @@
 // What a public share page shows, and its HTML. Pure functions; share/main.ts does the fetching and serving.
+import { createHash } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+
+// Cloudflare keeps share.js/.css for 4 hours whatever we say, so pages ask for this release's copy by its content
+const V = createHash('sha256').update(readFileSync(new URL('static/share.css', import.meta.url)))
+  .update(readFileSync(new URL('static/share.js', import.meta.url))).digest('hex').slice(0, 8);
 
 /** The parts of Immich's `GET /shared-links/me` this page uses. */
 export type SharedLink = {
@@ -99,7 +105,7 @@ const head = (title: string, extra = '') => `<!doctype html>
 <meta name="theme-color" content="#0d0c0b"><meta name="robots" content="noindex">
 <title>${esc(title)}</title>${extra}
 <link rel="icon" href="/share/static/favicon.ico">
-<link rel="stylesheet" href="/share-web/share.css">
+<link rel="stylesheet" href="/share-web/share.css?v=${V}">
 </head>`;
 
 export function renderPage(v: ShareView, origin: string) {
@@ -124,7 +130,7 @@ export function renderPage(v: ShareView, origin: string) {
 <footer class="foot">Shared from Immich</footer>
 <noscript><p class="foot">Turn on JavaScript to see the photos.</p></noscript>
 <script type="application/json" id="share-data">${inert(v)}</script>
-<script type="module" src="/share-web/share.js"></script>
+<script type="module" src="/share-web/share.js?v=${V}"></script>
 </body></html>`;
 }
 
