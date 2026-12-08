@@ -16,13 +16,19 @@ concurrency:
 permissions:
   contents: read
 jobs:
+  # Server tests (shared/ is covered there), app typecheck and lint must pass before anything reaches a phone.
+  checks:
+    uses: ./.github/workflows/ci.yml
   release:
+    needs: checks
     runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: mobile
     env:
       EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      # Pinned so a new eas-cli release can't change how builds and updates ship. Bump it on purpose.
+      EAS_CLI: eas-cli@28.2.0
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
@@ -36,13 +42,13 @@ jobs:
         run: |
           now=$(npx expo-updates runtimeversion:resolve --platform android | jq -r .runtimeVersion)
           # The newest Play build that finished or is still on its way (a failed or cancelled one doesn't count).
-          built=$(npx -y eas-cli@latest build:list --platform android --build-profile play --limit 10 --json --non-interactive \
+          built=$(npx -y "$EAS_CLI" build:list --platform android --build-profile play --limit 10 --json --non-interactive \
             | jq -r '[.[] | select(.status | IN("FINISHED", "IN_PROGRESS", "IN_QUEUE", "NEW"))][0].runtime.version // ""')
           echo "this commit: $now, last Play build: ${built:-none}"
           echo "same=$([ "$now" = "$built" ] && echo true || echo false)" >> "$GITHUB_OUTPUT"
       - if: steps.runtime.outputs.same == 'true'
         name: Publish the JS as an over-the-air update
-        run: npx -y eas-cli@latest update --channel production --environment production --platform android --message "$(git log -1 --format=%s)" --non-interactive
+        run: npx -y "$EAS_CLI" update --channel production --environment production --platform android --message "$(git log -1 --format=%s)" --non-interactive
       - if: steps.runtime.outputs.same != 'true'
         name: Native code changed, so build for Play
-        run: npx -y eas-cli@latest build --platform android --profile play --auto-submit --non-interactive --no-wait
+        run: npx -y "$EAS_CLI" build --platform android --profile play --auto-submit --non-interactive --no-wait
