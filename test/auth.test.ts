@@ -107,6 +107,15 @@ test('tries sent at the same moment still count: at most 5 reach Immich', async 
   t.close();
 });
 
+test('sign-in reads at most 4 KB before Immich is asked: a bigger body is a 413', async () => {
+  const t = await setup();
+  const r = await t.req('/api/login', { body: { email: 'smit@x', password: 'x'.repeat(5000) } });
+  assert.equal(r.status, 413);
+  assert.equal(t.logins(), 0);
+  assert.equal((await t.signIn('smit@x', 'pw1')).r.status, 200, 'and it isn’t counted as a wrong password');
+  t.close();
+});
+
 test('a new person waits until the admin turns them on; then sees only their own cards', async () => {
   const t = await setup();
   const smit = (await t.signIn('smit@x', 'pw1')).cookie;

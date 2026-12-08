@@ -29,10 +29,27 @@ export const decode = (x: string) => {
   try { return decodeURIComponent(x); } catch { throw new HttpError(400, 'Malformed address'); }
 };
 
-export async function readJson(req: IncomingMessage): Promise<any> {
+// Enough for the biggest real body (a few thousand asset ids); anything past it is refused before it fills memory.
+export const MAX_JSON_BYTES = 1 << 20;
+
+export async function readJson(req: IncomingMessage, limit = MAX_JSON_BYTES): Promise<any> {
   if (!/^application\/json\b/i.test(req.headers['content-type'] ?? '')) throw new HttpError(415, 'JSON required');
-  let raw = '';
-  for await (const chunk of req) raw += chunk;
+  if (Number(req.headers['content-length']) > limit) throw new HttpError(413, 'Request too large');
+  // Counted in bytes as they arrive (a chunked body has no length up front). On overflow the listener goes and the
+  // rest is drained unbuffered, so the 413 still reaches the client instead of a reset connection.
+  const raw = await new Promise<string>((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const onData = (c: Buffer) => {
+      size += c.length;
+      if (size <= limit) return void chunks.push(c);
+      req.off('data', onData).off('end', onEnd);
+      req.resume();
+      reject(new HttpError(413, 'Request too large'));
+    };
+    const onEnd = () => resolve(Buffer.concat(chunks).toString('utf8')); // joined first: a character split across chunks stays whole
+    req.on('data', onData).on('end', onEnd).once('error', reject);
+  });
   let body: unknown;
   try { body = raw ? JSON.parse(raw) : {}; } catch { throw new HttpError(400, 'Invalid JSON'); }
   if (body === null || typeof body !== 'object') throw new HttpError(400, 'A JSON object is required'); // e.g. null, 7
