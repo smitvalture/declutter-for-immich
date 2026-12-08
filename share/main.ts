@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { stream } from '../server/http.ts';
-import { renderMissing, renderPage, route, shareView, type BucketAssets, type SharedLink } from './view.ts';
+import { renderMissing, renderPage, route, shareView, type BucketAssets, type Route, type SharedLink } from './view.ts';
 
 const IMMICH = (process.env.IMMICH_URL ?? 'http://immich-server:2283').replace(/\/+$/, '') + '/api';
 const OLD_PROXY = (process.env.IPP_URL ?? 'http://ipp:3000').replace(/\/+$/, '');
@@ -68,9 +68,16 @@ async function passThrough(req: IncomingMessage, res: ServerResponse) {
 }
 
 createServer(async (req, res) => {
+  // Parsed once, before anything can fail: only an origin-form path ("/...") is ever passed on or logged
+  let to: Route;
   try {
-    const path = new URL(req.url ?? '/', 'http://x').pathname;
-    const to = route(path);
+    if (!req.url?.startsWith('/')) throw new Error('not a path');
+    to = route(new URL(req.url, 'http://x').pathname);
+  } catch {
+    res.writeHead(400, { 'content-type': 'text/plain' }).end('Bad request');
+    return;
+  }
+  try {
     if (to.kind === 'static') {
       res.writeHead(200, { 'content-type': TYPES[to.value.split('.').pop()!], 'cache-control': 'public, max-age=300' }).end(files[to.value]);
       return;
@@ -87,7 +94,7 @@ createServer(async (req, res) => {
     await passThrough(req, res);
   } catch (e) {
     // The kind of request only: addresses carry share keys, which are as good as the link itself
-    console.error('share:', req.method, route(new URL(req.url ?? '/', 'http://x').pathname).kind, (e as Error).message);
+    console.error('share:', req.method, to.kind, (e as Error).message);
     if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain' }).end('The photos are unavailable right now. Try again in a minute.');
     else res.destroy();
   }
