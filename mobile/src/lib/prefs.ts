@@ -27,4 +27,7 @@ export const prefs = {
   /** The day this phone last asked whether a year in photos is coming (at most once a day, in December). */
   getWrappedChecked: (): string | null => Storage.getItemSync('wrapped.checked'),
   setWrappedChecked: (day: string) => Storage.setItemSync('wrapped.checked', day),
+  /** The last photo family added through a share that this phone has told you about (null: never checked). */
+  getUploadsSeen: (): number | null => { const v = Number(Storage.getItemSync('uploads.seen') ?? NaN); return Number.isInteger(v) ? v : null; },
+  setUploadsSeen: (seq: number | null) => (seq === null ? Storage.removeItemSync('uploads.seen') : Storage.setItemSync('uploads.seen', String(seq))),
 };

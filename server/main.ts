@@ -13,6 +13,7 @@ import { startEyes } from './eyes.ts';
 import { createHandler, type ScanStatus } from './routes.ts';
 import { localClock, scheduleTimes, shouldRunAt } from './schedule.ts';
 import { makeSender, sendNudge, vapidKeys } from './push.ts';
+import { readHook, verifyUpload } from './share-uploads.ts';
 
 const cfg = loadConfig();
 const adminKey = readApiKey(process.env, cfg.apiKeyFile);
@@ -119,9 +120,21 @@ setInterval(() => {
   }
 }, 30_000);
 
+// A file family added through a share: recorded for whoever's library it went into, once Immich confirms it
+async function shareUpload(body: unknown) {
+  const hook = readHook(body);
+  if (!hook) return;
+  for (const a of enabled()) {
+    const { store, immich } = runtime(a);
+    const ok = await verifyUpload(immich, a.id, hook.assetId, new Date())
+      .catch((e) => { console.error('share upload check failed:', e instanceof Error ? e.message : e); return null; });
+    if (ok) { store.addShareUpload({ assetId: hook.assetId, albumName: hook.albumName, ...ok, at: new Date().toISOString() }); return; }
+  }
+}
+
 const auth = createImmichAuth({ baseUrl: cfg.immichUrl });
 createServer(createApp({
-  accounts, auth, dbFileFor, staticDir,
+  accounts, auth, dbFileFor, staticDir, onShareUpload: shareUpload,
   keyWorks: (apiKey) => createImmich({ baseUrl: cfg.immichUrl, apiKey }).me().then(() => true, () => false),
   handlerFor: (a) => runtime(a).handler,
   people: () => accounts.all().map((a) => {

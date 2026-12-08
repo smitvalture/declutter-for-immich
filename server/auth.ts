@@ -16,7 +16,7 @@ const meOf = (a: Account) => ({ name: a.name, isAdmin: a.isAdmin, enabled: a.ena
  * Sign-in in front of the app: each person signs in with their Immich account and gets their own Declutter
  * (`handlerFor`: their store and their Immich key). The app's own files load without signing in.
  */
-export function createApp({ accounts, auth, keyWorks, dbFileFor, handlerFor, people, staticDir }: {
+export function createApp({ accounts, auth, keyWorks, dbFileFor, handlerFor, people, staticDir, onShareUpload }: {
   accounts: Accounts;
   auth: Pick<ImmichAuth, 'login' | 'createKey' | 'logout'>;
   keyWorks: (apiKey: string) => Promise<boolean>; // a saved key Immich still accepts is reused
@@ -24,6 +24,9 @@ export function createApp({ accounts, auth, keyWorks, dbFileFor, handlerFor, peo
   handlerFor: (a: Account) => Handler;
   people: () => Person[];
   staticDir: string;
+  // The upload service's message for a file family added through a share. It calls from the docker network
+  // (Host: declutter:4747), so this one path skips the host check; what it says is checked with Immich.
+  onShareUpload?: (body: unknown) => Promise<unknown>;
 }): Handler {
   // ponytail: in memory, so a restart forgets failures; enough to stop guessing over the tailnet. Uncapped: it only
   // grows with wrong passwords from inside the tailnet, and clearing it would let a flood reset a real account's count.
@@ -64,8 +67,12 @@ export function createApp({ accounts, auth, keyWorks, dbFileFor, handlerFor, peo
   }
 
   async function route(req: IncomingMessage, res: ServerResponse) {
-    if (!hostAllowed(req.headers.host)) return send(res, 403, { error: 'Forbidden host' });
     const p = new URL(req.url ?? '/', 'http://local').pathname;
+    if (req.method === 'POST' && p === '/api/hooks/share-upload' && onShareUpload) {
+      await onShareUpload(await readJson(req));
+      return send(res, 200, {}); // the same answer either way: the caller learns nothing
+    }
+    if (!hostAllowed(req.headers.host)) return send(res, 403, { error: 'Forbidden host' });
     if (req.method === 'GET' && !p.startsWith('/api/') && !p.startsWith('/media/')) return serveStatic(staticDir, res, p);
     if (req.method === 'POST' && p === '/api/login') return login(req, res);
     const token = bearerToken(req) ?? cookieToken(req); // the app's header first, else the web app's cookie

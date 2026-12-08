@@ -299,6 +299,11 @@ export function createHandler({ store, immich, flag, staticDir, tz = 'Asia/Kolka
     if (req.method === 'GET' && p === '/api/categories') return send(res, 200, { items: store.categories() });
     if (req.method === 'GET' && p === '/api/recent') return recent(res);
     if (req.method === 'GET' && p === '/api/stats') return send(res, 200, store.stats());
+    if (req.method === 'GET' && p === '/api/share-uploads') {
+      const after = Number(url.searchParams.get('after') ?? 0);
+      if (!Number.isInteger(after) || after < 0) throw new HttpError(400, 'after must be a whole number');
+      return send(res, 200, store.shareUploadsAfter(after));
+    }
     if (req.method === 'GET' && p === '/api/new-since') {
       // The app's reminder: what was added since the last one it announced (the same count web push uses).
       const seq = url.searchParams.get('seq') ?? '';

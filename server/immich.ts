@@ -11,6 +11,7 @@ export type Asset = {
   width?: number | null;
   height?: number | null;
   localDateTime?: string;
+  createdAt?: string; // when it reached Immich
   exifInfo?: { make?: string | null; model?: string | null; fileSizeInByte?: number | null; city?: string | null; country?: string | null;
     exposureTime?: string | null } | null;
 };

@@ -8,7 +8,7 @@ import { useEffect } from 'react';
 import { Alert, AppState } from 'react-native';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 
-import { checkReminders, planWrappedNotice, turnRemindersOff } from '@/lib/reminders'; // (index.ts loads it first, for the background task)
+import { checkReminders, checkShareUploads, planWrappedNotice, turnRemindersOff } from '@/lib/reminders'; // (index.ts loads it first, for the background task)
 import { clearQuickReview, syncQuickReview } from '@/lib/quick-sync';
 import { SessionProvider, useSession } from '@/lib/session';
 import { createAutoUpdate } from '@/lib/update-core';
@@ -32,7 +32,7 @@ function Routes() {
   // review widget's taps and refill it.
   useEffect(() => {
     if (!inside || !api || !server || !token) return;
-    const refresh = () => { checkReminders(api).catch(() => {}); planWrappedNotice(api).catch(() => {}); syncQuickReview(api, server, token).then((sent) => {
+    const refresh = () => { checkReminders(api).catch(() => {}); planWrappedNotice(api).catch(() => {}); checkShareUploads(api).catch(() => {}); syncQuickReview(api, server, token).then((sent) => {
         if (!sent) return; // the widget's decisions are in: Review reloads when next shown, the counts refetch
         markQueueChanged(); qc.invalidateQueries({ queryKey: ['stats'] }); qc.invalidateQueries({ queryKey: ['categories'] });
       }).catch(() => {});

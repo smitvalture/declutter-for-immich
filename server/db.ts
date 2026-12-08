@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
+import type { UploadGroup } from '../shared/share-uploads.ts';
 
 export type Reason = 'duplicate' | 'screenshot' | 'whatsapp' | 'meme' | 'blurry' | 'short_video' | 'dark_video'
   | 'burst' | 'big_video' | 'old_receipt' | 'new' | 'social' | 'collage' | 'dark_photo' | 'document' | 'accidental';
@@ -65,6 +66,10 @@ export function openStore(path: string) {
     CREATE TABLE IF NOT EXISTS scan_log (id INTEGER PRIMARY KEY, json TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS shot_score (asset_id TEXT PRIMARY KEY, hash TEXT, best REAL, closed INTEGER);
     CREATE TABLE IF NOT EXISTS push_sub (endpoint TEXT PRIMARY KEY, json TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS share_upload (
+      seq INTEGER PRIMARY KEY, asset_id TEXT NOT NULL UNIQUE, album_name TEXT NOT NULL, uploader TEXT NOT NULL,
+      video INTEGER NOT NULL, at TEXT NOT NULL
+    );
     CREATE TABLE IF NOT EXISTS action_log (
       id INTEGER PRIMARY KEY, asset_id TEXT NOT NULL, action TEXT NOT NULL,
       at TEXT NOT NULL, undone INTEGER NOT NULL DEFAULT 0
@@ -174,6 +179,19 @@ export function openStore(path: string) {
       const r: any = sql(`SELECT COUNT(DISTINCT COALESCE(group_id, 'asset:' || asset_id)) AS cards, COALESCE(SUM(size_bytes), 0) AS bytes
         FROM suggestion WHERE status = 'pending' AND added_seq > ?`).get(seq);
       return { cards: r.cards, bytes: r.bytes };
+    },
+    /** A photo family added through a share (checked with Immich first); false if it was already here. */
+    addShareUpload(u: { assetId: string; albumName: string; uploader: string; video: boolean; at: string }): boolean {
+      return sql('INSERT OR IGNORE INTO share_upload (asset_id, album_name, uploader, video, at) VALUES (?, ?, ?, ?, ?)')
+        .run(u.assetId, u.albumName, u.uploader, u.video ? 1 : 0, u.at).changes > 0;
+    },
+    /** Uploads after `seq`, one group per album and sender, and the last one's seq (the app's mark for next time). */
+    shareUploadsAfter(seq: number): { groups: UploadGroup[]; upTo: number } {
+      const upTo = (sql('SELECT COALESCE(MAX(seq), 0) AS m FROM share_upload').get() as any).m;
+      const groups = sql(`SELECT album_name, uploader, SUM(1 - video) AS photos, SUM(video) AS videos FROM share_upload
+        WHERE seq > ? AND seq <= ? GROUP BY album_name, uploader ORDER BY MIN(seq)`).all(seq, upTo)
+        .map((r: any) => ({ albumName: r.album_name, uploader: r.uploader, photos: r.photos, videos: r.videos }));
+      return { groups, upTo };
     },
     getMeta(key: string): string | null {
       const r: any = sql('SELECT value FROM meta WHERE key = ?').get(key);

@@ -12,6 +12,7 @@ import { prefs } from './prefs';
 import { syncQuickReview } from './quick-sync';
 import { plan, seqFor, turnedOn } from './reminder-core';
 import { readStoredSession } from './session';
+import { uploadsToShow } from './share-uploads-core';
 import { localDay, wrappedNoticeAt } from './wrapped-notice-core';
 import { showStats } from './widget';
 
@@ -32,6 +33,7 @@ TaskManager.defineTask(REMINDER_TASK, async () => {
     if (!s) return BackgroundTask.BackgroundTaskResult.Success;
     const api = createApi({ server: s.server, token: s.token, onSignedOut: () => {} });
     if (prefs.getReminderOn()) await checkReminders(api);
+    await checkShareUploads(api).catch(() => {}); // an older server without it: nothing to say
     await syncQuickReview(api, s.server, s.token).catch(() => {}); // the Quick review widget's taps first, so the count below includes them
     showStats(await api.get<{ cards: number; freedBytes: number }>('/api/stats')); // the home-screen widget, while we're here
     return BackgroundTask.BackgroundTaskResult.Success;
@@ -63,6 +65,7 @@ export async function turnRemindersOff(): Promise<void> {
   await Notifications.cancelScheduledNotificationAsync(WRAPPED_ID).catch(() => {});
   prefs.setReminderOn(false);
   prefs.setReminderState(null);
+  prefs.setUploadsSeen(null); // back on later: only uploads from then on, not the ones from the break
   await BackgroundTask.unregisterTaskAsync(REMINDER_TASK).catch(() => {});
 }
 
@@ -89,6 +92,21 @@ export async function checkReminders(api: Api): Promise<void> {
     });
   }
   prefs.setReminderState(r.state);
+}
+
+/**
+ * Photos family added through a share since the last check: one notification per album and sender, straight away.
+ * Only while notifications are on; the first check just notes where things stand.
+ */
+export async function checkShareUploads(api: Api): Promise<void> {
+  if (!prefs.getReminderOn()) return;
+  const r = uploadsToShow(prefs.getUploadsSeen(), await api.get(`/api/share-uploads?after=${prefs.getUploadsSeen() ?? 0}`));
+  if (!prefs.getReminderOn()) return; // turned off while this check waited
+  if (r.show.length && Platform.OS === 'android') await Notifications.setNotificationChannelAsync('uploads', { name: 'Family uploads', importance: AndroidImportance.DEFAULT });
+  for (const body of r.show) {
+    await Notifications.scheduleNotificationAsync({ content: { title: 'Declutter', body }, trigger: Platform.OS === 'android' ? { channelId: 'uploads' } : null });
+  }
+  prefs.setUploadsSeen(r.seen);
 }
 
 const WRAPPED_ID = 'declutter-wrapped';
