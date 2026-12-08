@@ -18,7 +18,7 @@ export type ShareView = { title: string; key: string; items: Item[]; cover: stri
   dates: string; download: boolean; uploadUrl: string | null; expiresAt: string | null };
 
 export type Route = { kind: 'slug' | 'key' | 'static'; value: string } | { kind: 'still' | 'motion'; key: string; id: string }
-  | { kind: 'unlock' } | { kind: 'proxy' };
+  | { kind: 'unlock' } | { kind: 'zip'; key: string } | { kind: 'proxy' };
 const STATIC = new Set(['share.css', 'share.js']);
 /** Which requests get the new pages; anything else (files, zips, old links) goes to the old proxy. */
 export function route(path: string): Route {
@@ -30,9 +30,19 @@ export function route(path: string): Route {
   m = path.match(/^\/share-web\/(still|motion)\/([A-Za-z0-9_-]+)\/([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})$/);
   if (m) return { kind: m[1] as 'still' | 'motion', key: m[2], id: m[3] };
   if (path === '/share-web/unlock') return { kind: 'unlock' };
+  // The chosen photos as one zip, from a plain link (?ids=a,b,c): a phone's download manager fetches links again
+  m = path.match(/^\/share-web\/zip\/([A-Za-z0-9_-]+)$/);
+  if (m) return { kind: 'zip', key: m[1] };
   m = path.match(/^\/share-web\/([a-z.]+)$/);
   if (m && STATIC.has(m[1])) return { kind: 'static', value: m[1] };
   return { kind: 'proxy' };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+/** The asset ids in a zip link's ?ids=, each once; null for anything malformed, empty, or over 500 (the link's length). */
+export function zipIds(ids: string | null): string[] | null {
+  const list = [...new Set((ids ?? '').split(','))];
+  return ids && list.length <= 500 && list.every((id) => UUID.test(id)) ? list : null;
 }
 
 /** Milliseconds from a number, or from an older Immich's "0:00:26.017". */

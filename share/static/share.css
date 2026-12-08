@@ -45,7 +45,8 @@ h1 { margin: 0; font: 600 clamp(30px, 7vw, 52px)/1.08 var(--serif); letter-spaci
 /* Grid: rows of even height, each photo at its own shape */
 main { max-width: 1200px; margin: 0 auto; padding: 0 0 8px; }
 .row { display: flex; gap: var(--gap); margin-bottom: var(--gap); }
-.tile { position: relative; display: block; overflow: hidden; background: var(--tile); border: 0; padding: 0; }
+.tile { position: relative; display: block; overflow: hidden; background: var(--tile); border: 0; padding: 0;
+  -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; } /* a long press chooses, not "Save image" */
 .tile img { width: 100%; height: 100%; object-fit: cover; display: block; opacity: 0; transition: opacity .3s, transform .4s; }
 .tile img.in { opacity: 1; }
 .tile:hover img { transform: scale(1.03); }
@@ -66,7 +67,7 @@ main { max-width: 1200px; margin: 0 auto; padding: 0 0 8px; }
   display: flex; align-items: center; gap: 12px; padding: 8px; border-radius: 999px; background: rgba(26,24,22,.92);
   backdrop-filter: blur(18px); -webkit-backdrop-filter: blur(18px); box-shadow: 0 10px 40px rgba(0,0,0,.5); white-space: nowrap; }
 .sel-count { font-size: 14px; font-weight: 600; padding: 0 4px; font-variant-numeric: tabular-nums; }
-.btn:disabled { opacity: .4; pointer-events: none; }
+.btn:disabled, .btn[aria-disabled] { opacity: .4; pointer-events: none; }
 .selecting .foot { padding-bottom: calc(96px + env(safe-area-inset-bottom)); }
 
 .foot { text-align: center; color: var(--dim); font-size: 13px; padding: 28px 20px calc(36px + env(safe-area-inset-bottom)); }

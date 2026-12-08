@@ -5,7 +5,7 @@ import { createServer, type IncomingMessage, type ServerResponse } from 'node:ht
 import { readFileSync } from 'node:fs';
 import { Readable } from 'node:stream';
 import { stream } from '../server/http.ts';
-import { renderLocked, renderMissing, renderPage, route, shareView, type BucketAssets, type Route, type SharedLink } from './view.ts';
+import { renderLocked, renderMissing, renderPage, route, zipIds, shareView, type BucketAssets, type Route, type SharedLink } from './view.ts';
 
 const IMMICH = (process.env.IMMICH_URL ?? 'http://immich-server:2283').replace(/\/+$/, '') + '/api';
 const OLD_PROXY = (process.env.IPP_URL ?? 'http://ipp:3000').replace(/\/+$/, '');
@@ -89,6 +89,21 @@ async function unlock(req: IncomingMessage, res: ServerResponse) {
     'set-cookie': [...new Set([value, key])].map((v) => unlockCookie(v, token)).concat(old.headers.getSetCookie()) }).end();
 }
 
+/**
+ * The chosen photos as one zip, for a plain link: the old proxy builds it from a form post, which a phone's download
+ * manager can't repeat (it fetches the address again, without the form). The old proxy checks every id is in the share.
+ */
+async function zip(key: string, req: IncomingMessage, res: ServerResponse) {
+  const ids = zipIds(new URL(req.url!, 'http://x').searchParams.get('ids'));
+  if (!ids) { res.writeHead(400, { 'content-type': 'text/plain' }).end('Bad request'); return; }
+  const r = await fetch(`${OLD_PROXY}/share/${key}/download`, { method: 'POST', body: new URLSearchParams({ assets: JSON.stringify(ids) }),
+    headers: { 'accept-encoding': 'identity', ...(req.headers.cookie && { cookie: req.headers.cookie }) } }); // the cookie: a password link's unlock
+  const out: Record<string, string> = { 'cache-control': 'no-store' };
+  for (const h of ['content-type', 'content-disposition', 'content-length']) { const v = r.headers.get(h); if (v) out[h] = v; }
+  res.writeHead(r.status, out);
+  if (r.body && req.method !== 'HEAD') stream(Readable.fromWeb(r.body as any), res); else { r.body?.cancel(); res.end(); }
+}
+
 const HOP = new Set(['host', 'connection', 'keep-alive', 'transfer-encoding', 'upgrade', 'accept-encoding', 'content-length']);
 /** Hand the request to the old proxy as it is: range requests, zips and headers stream straight through. */
 async function passThrough(req: IncomingMessage, res: ServerResponse) {
@@ -134,6 +149,7 @@ createServer(async (req, res) => {
       return;
     }
     if (to.kind === 'unlock' && req.method === 'POST') { await unlock(req, res); return; }
+    if (to.kind === 'zip' && (req.method === 'GET' || req.method === 'HEAD')) { await zip(to.key, req, res); return; }
     if ((to.kind === 'slug' || to.kind === 'key') && (req.method === 'GET' || req.method === 'HEAD') && await sharePage(to.kind, to.value, req, res)) return;
     await passThrough(req, res);
   } catch (e) {

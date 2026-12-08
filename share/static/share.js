@@ -150,10 +150,10 @@ if (data.single) {
     if (row.length) flush(true);
   };
   const tile = (it, i, w) => {
-    const img = $('img', { src: url.thumb(it.id), alt: '', loading: 'lazy', decoding: 'async', onload: (e) => e.target.classList.add('in') });
+    const img = $('img', { src: url.thumb(it.id), alt: '', loading: 'lazy', decoding: 'async', draggable: 'false', onload: (e) => e.target.classList.add('in') });
     const t = $('button', { class: 'tile', type: 'button', style: `flex:0 0 ${w.toFixed(1)}px`, 'aria-label': `${it.video ? 'Video' : 'Photo'} ${i + 1} of ${items.length}`,
-      'aria-pressed': selecting ? String(chosen.has(it.id)) : null, 'data-id': it.id,
-      onclick: () => (selecting ? pick(t, it.id) : openViewer(i)) }, img, $('span', { class: 'tick' }, icon('check')),
+      'aria-pressed': selecting ? String(chosen.has(it.id)) : null, 'data-id': it.id, 'data-i': i,
+      onclick: () => { if (held) { held = false; return; } selecting ? pick(t, it.id) : openViewer(i); } }, img, $('span', { class: 'tick' }, icon('check')),
       it.video ? $('span', { class: 'badge' }, icon('play'), it.duration ? clock(it.duration) : '') : '');
     return t;
   };
@@ -162,15 +162,17 @@ if (data.single) {
   const chosen = new Set();
   let selecting = false;
   const chosenCount = $('span', { class: 'sel-count' });
-  const getChosen = $('button', { class: 'btn btn-primary', type: 'button', onclick: () => {
-    const form = $('form', { method: 'post', action: `/share/${key}/download` },
-      $('input', { type: 'hidden', name: 'assets', value: JSON.stringify(items.map((it) => it.id).filter((id) => chosen.has(id))) }));
-    document.body.append(form); form.submit(); form.remove();
-  } }, icon('down'), 'Download');
+  // A plain link, like Download all: a phone's download manager fetches the address again, which a form post can't survive
+  const getChosen = $('a', { class: 'btn btn-primary', download: '' }, icon('down'), 'Download');
   const selectBar = $('div', { class: 'select-bar', hidden: true },
     $('button', { class: 'btn btn-glass', type: 'button', onclick: () => setSelecting(false) }, 'Cancel'), chosenCount, getChosen);
   document.body.append(selectBar);
-  const counted = () => { chosenCount.textContent = chosen.size ? `${chosen.size} chosen` : 'Tap photos to choose'; getChosen.disabled = !chosen.size; };
+  const counted = () => {
+    chosenCount.textContent = chosen.size ? `${chosen.size} chosen` : 'Tap or drag to choose';
+    if (chosen.size) getChosen.href = `/share-web/zip/${key}?ids=${items.map((it) => it.id).filter((id) => chosen.has(id)).join(',')}`;
+    else getChosen.removeAttribute('href');
+    getChosen.toggleAttribute('aria-disabled', !chosen.size);
+  };
   function pick(t, id) {
     chosen.has(id) ? chosen.delete(id) : chosen.add(id);
     t.setAttribute('aria-pressed', String(chosen.has(id)));
@@ -185,6 +187,54 @@ if (data.single) {
     counted();
   }
   addEventListener('keydown', (e) => { if (e.key === 'Escape' && selecting && !viewer?.open) setSelecting(false); });
+
+  /* Press and hold a tile to start choosing, then drag across others; near the top or bottom edge the page scrolls */
+  let hold = null, drag = null, held = false; // held: the press was a hold, so its click doesn't also tap the tile
+  const tileAt = (el) => { const t = el?.closest?.('.tile'); return t ? Number(t.dataset.i) : -1; };
+  const paint = () => { main.querySelectorAll('.tile').forEach((t) => t.setAttribute('aria-pressed', String(chosen.has(t.dataset.id)))); counted(); };
+  function dragTo(x, y) {
+    drag.x = x; drag.y = y;
+    const i = tileAt(document.elementFromPoint(x, y));
+    if (i < 0) return;
+    // from what was chosen before this drag: dragging back un-does what it passed over
+    chosen.clear(); drag.before.forEach((id) => chosen.add(id));
+    for (let k = Math.min(drag.from, i); k <= Math.max(drag.from, i); k++) drag.add ? chosen.add(items[k].id) : chosen.delete(items[k].id);
+    paint();
+  }
+  function startDrag(i, x, y) {
+    if (!selecting) setSelecting(true);
+    drag = { from: i, add: !chosen.has(items[i].id), before: new Set(chosen), x, y };
+    held = true;
+    navigator.vibrate?.(12);
+    dragTo(x, y);
+    const edge = () => { // the closer to the edge, the faster it scrolls
+      if (!drag) return;
+      const zone = 90, v = drag.y < zone ? drag.y - zone : drag.y > innerHeight - zone ? drag.y - (innerHeight - zone) : 0;
+      if (v) { scrollBy(0, v / 4); dragTo(drag.x, drag.y); }
+      drag.raf = requestAnimationFrame(edge);
+    };
+    drag.raf = requestAnimationFrame(edge);
+  }
+  const startHold = (target, x, y) => {
+    held = false;
+    const i = tileAt(target);
+    if (i >= 0) hold = { x, y, timer: setTimeout(() => { hold = null; startDrag(i, x, y); }, 450) };
+  };
+  const moved = (x, y) => { if (hold && Math.hypot(x - hold.x, y - hold.y) > 10) stop(); }; // it was a scroll, not a hold
+  const stop = () => { if (hold) clearTimeout(hold.timer); hold = null; if (drag) cancelAnimationFrame(drag.raf); drag = null; };
+  // Touch: once holding, the finger's moves are the page's, not a scroll (they can still be taken, as it hasn't scrolled yet)
+  main.addEventListener('touchstart', (e) => { if (e.touches.length === 1) startHold(e.target, e.touches[0].clientX, e.touches[0].clientY); else stop(); }, { passive: true });
+  main.addEventListener('touchmove', (e) => {
+    const t = e.touches[0];
+    if (drag) { e.preventDefault(); dragTo(t.clientX, t.clientY); } else moved(t.clientX, t.clientY);
+  }, { passive: false });
+  main.addEventListener('touchend', stop);
+  main.addEventListener('touchcancel', stop);
+  main.addEventListener('contextmenu', (e) => { if (tileAt(e.target) >= 0) e.preventDefault(); }); // a long press isn't a menu here
+  // Mouse: the same, holding the button down
+  main.addEventListener('pointerdown', (e) => { if (e.pointerType === 'mouse' && e.button === 0) startHold(e.target, e.clientX, e.clientY); });
+  addEventListener('pointermove', (e) => { if (e.pointerType !== 'mouse') return; if (drag) dragTo(e.clientX, e.clientY); else moved(e.clientX, e.clientY); });
+  addEventListener('pointerup', (e) => { if (e.pointerType === 'mouse') stop(); });
   if (data.download && items.length > 1) {
     actions.append($('button', { class: 'btn btn-glass', type: 'button', onclick: () => setSelecting(true) }, icon('check'), 'Select'));
     barActions.append($('button', { class: 'icon-btn', type: 'button', 'aria-label': 'Select', onclick: () => setSelecting(true) }, icon('check')));

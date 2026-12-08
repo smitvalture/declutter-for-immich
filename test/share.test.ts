@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { renderPage, renderMissing, renderLocked, route, shareView, type BucketAssets, type SharedLink } from '../share/view.ts';
+import { renderPage, renderMissing, renderLocked, route, shareView, zipIds, type BucketAssets, type SharedLink } from '../share/view.ts';
 
 const link = (o: Partial<SharedLink> = {}): SharedLink => ({
   key: 'KEY1', type: 'INDIVIDUAL', description: 'Shaadi Kiski Hai', slug: 'shaadi-kiski-hai', password: null,
@@ -24,7 +24,8 @@ test('route: share pages, our static files, and everything else to the old proxy
   assert.deepEqual(route('/share-web/motion/K-1/3d537033-47fe-4c0b-af59-1df9d45ed4fc'),
     { kind: 'motion', key: 'K-1', id: '3d537033-47fe-4c0b-af59-1df9d45ed4fc' });
   assert.deepEqual(route('/share-web/unlock'), { kind: 'unlock' });
-  for (const p of ['/', '/share/photo/K/a/original', '/share-web/motion/K/x', '/share/K/download', '/share-web/../main.ts', '/share-web/x.ts', '/share-web/still/K/not-a-uuid', '/share-web/still/K/../x', '/s/a/b', '/share/static/4.2.0/style.css'])
+  assert.deepEqual(route('/share-web/zip/K-1'), { kind: 'zip', key: 'K-1' });
+  for (const p of ['/', '/share/photo/K/a/original', '/share-web/motion/K/x', '/share-web/zip/K/x', '/share-web/zip/', '/share/K/download', '/share-web/../main.ts', '/share-web/x.ts', '/share-web/still/K/not-a-uuid', '/share-web/still/K/../x', '/s/a/b', '/share/static/4.2.0/style.css'])
     assert.deepEqual(route(p), { kind: 'proxy' }, p);
 });
 
@@ -106,4 +107,14 @@ test('renderPage: link previews show the title and cover on an absolute address'
 
 test('renderMissing: a plain page with no data', () => {
   assert.match(renderMissing(), /This link has expired or doesn.t exist/);
+});
+
+test('zipIds: the chosen photos from a download link, only well-formed and not too many', () => {
+  const a = '3d537033-47fe-4c0b-af59-1df9d45ed4fc', b = '15f83f84-5f2f-46cc-9a38-3fd1b0d0f078';
+  assert.deepEqual(zipIds(`${a},${b}`), [a, b]);
+  assert.deepEqual(zipIds(`${a},${a}`), [a], 'each once');
+  assert.equal(zipIds(''), null);
+  assert.equal(zipIds(null), null);
+  assert.equal(zipIds(`${a},../x`), null);
+  assert.equal(zipIds(Array(501).fill(0).map((_, i) => `00000000-0000-4000-8000-${String(i).padStart(12, '0')}`).join(',')), null, 'more than 500');
 });
