@@ -81,6 +81,8 @@ test('renderLocked: a password form for this link, saying when the last try was 
   assert.match(html, /type="password" name="password"/);
   assert.doesNotMatch(html, /didn.t work/);
   assert.match(renderLocked('key', 'K', true), /That password didn’t work/);
+  assert.match(renderLocked('key', 'K', true, 15), /Too many tries\. Wait 15 minutes/);
+  assert.match(renderLocked('key', 'K', true, 1), /Wait a minute,/);
 });
 
 test('shareView: download off hides it; upload by key when there is no slug', () => {
