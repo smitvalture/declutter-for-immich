@@ -11,12 +11,12 @@ export type SharedLink = {
   key: string; type: 'ALBUM' | 'INDIVIDUAL'; description: string | null; slug: string | null; password: string | null;
   allowDownload: boolean; allowUpload: boolean; expiresAt: string | null;
   assets: { id: string; type: string; width?: number | null; height?: number | null; duration?: number | string | null;
-    fileCreatedAt: string; isTrashed?: boolean; livePhotoVideoId?: string | null }[];
+    fileCreatedAt: string; localDateTime?: string; isTrashed?: boolean; livePhotoVideoId?: string | null }[];
   album?: { albumName: string; albumThumbnailAssetId: string | null };
 };
 /** One `GET /timeline/bucket` reply: columns, one entry per asset. fileCreatedAt has no zone and is UTC. */
 export type BucketAssets = { id: string[]; isImage: boolean[]; ratio: number[]; duration: (number | null)[];
-  fileCreatedAt: string[]; isTrashed: boolean[]; livePhotoVideoId?: (string | null)[] };
+  fileCreatedAt: string[]; localOffsetHours?: number[]; isTrashed: boolean[]; livePhotoVideoId?: (string | null)[] };
 
 /** motion: a Live Photo's moving part (its own asset id), when it has one. */
 export type Item = { id: string; video: boolean; ratio: number; duration: number | null; at: string; motion?: string };
@@ -92,6 +92,20 @@ export function shareView(link: SharedLink, buckets: BucketAssets[] = []): Share
     dates: dateSpan(items), download: link.allowDownload, expiresAt: link.expiresAt,
     uploadUrl: !link.allowUpload ? null : link.slug ? `/upload/s/${link.slug}/upload` : `/upload/share/${link.key}/upload`,
   };
+}
+
+/**
+ * What Download all and a choice can zip: each photo's id and when it was taken, as the clock where it was taken read
+ * (a zip's file times have no zone), in the page's order. From the listing the page is made of, so no per-photo asking.
+ */
+export function zipCatalog(link: SharedLink, buckets: BucketAssets[] = []): Map<string, Date> | null {
+  const taken = new Map<string, Date>();
+  if (link.type === 'ALBUM') {
+    for (const b of buckets) b.id.forEach((id, i) => taken.set(id,
+      new Date(utc(b.fileCreatedAt[i]).getTime() + (b.localOffsetHours?.[i] ?? 0) * 3_600_000)));
+  } else for (const a of link.assets) taken.set(a.id, utc(a.localDateTime ?? a.fileCreatedAt));
+  const items = shareView(link, buckets)?.items;
+  return items ? new Map(items.map((i) => [i.id, taken.get(i.id)!])) : null;
 }
 
 const ENT: Record<string, string> = { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' };

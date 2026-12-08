@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { rangeStart, zipFrom, zipNames, zipSize, type Entry } from '../share/zip.ts';
+import { fileName, isZip64, rangeStart, zipFrom, zipNames, zipSize, type Entry } from '../share/zip.ts';
 
 const files: Record<string, Buffer> = {
   a: Buffer.from('first photo '.repeat(5000)),
@@ -64,4 +64,41 @@ test('rangeStart: continue from byte N only for the same zip; anything else star
   assert.equal(rangeStart('bytes=0-', undefined, tag, 100), 0);
   assert.equal(rangeStart('bytes=100-', undefined, tag, 100), null, 'past the end');
   assert.equal(rangeStart('bytes=x-', undefined, tag, 100), 0);
+});
+
+const unzipTest = (zip: Buffer) => {
+  const dir = mkdtempSync(join(tmpdir(), 'zip-')), path = join(dir, 'x.zip');
+  writeFileSync(path, zip);
+  execFileSync('unzip', ['-tq', path]);
+  return path;
+};
+
+test('zip64: past 65,535 files the zip still opens with every file in it, and continues from any byte', async () => {
+  const many: Entry[] = Array.from({ length: 70_000 }, (_, i) => ({ id: `f${i}`, name: `IMG_${i}.JPG`, size: i % 7, date: new Date('2026-12-06T18:30:12Z') }));
+  assert.ok(isZip64(many) && !isZip64(entries));
+  const open = async (e: Entry) => (async function* () { yield Buffer.alloc(e.size, e.id); })();
+  const from = async (k: number, crcs = new Map<string, number>()) => {
+    const out: Buffer[] = []; for await (const b of zipFrom(many, k, open, crcs)) out.push(b); return Buffer.concat(out);
+  };
+  const zip = await from(0);
+  assert.equal(zip.length, zipSize(many));
+  const path = unzipTest(zip);
+  const read = execFileSync('python3', ['-I', '-c',
+    'import sys,zipfile; z=zipfile.ZipFile(sys.argv[1]); print(len(z.infolist()), z.read("IMG_69999.JPG").decode())', path]);
+  assert.equal(read.toString().trim(), '70000 f69999');
+  for (const k of [1_000_000, zip.length - 98, zip.length - 1]) assert.deepEqual(await from(k), zip.subarray(k), `from ${k}`);
+});
+
+test('zip64: only when a plain zip cannot hold it (4 GB, or 65,535 files)', () => {
+  const sized = (size: number): Entry[] => [{ id: 'v', name: 'long.MOV', size, date: new Date() }];
+  assert.ok(isZip64(sized(2 ** 32)));
+  assert.ok(!isZip64(sized(2 ** 32 - 200)));
+  assert.equal(zipSize(sized(2 ** 32)), 2 ** 32 + 30 + 20 + 24 + 46 + 28 + 2 * 8 + 56 + 20 + 22);
+});
+
+test('fileName: the name Immich gives an original, else the fallback', () => {
+  assert.equal(fileName(`inline; filename*=UTF-8''Mom%E2%80%99s%20clip.MOV`, 'x'), 'Mom’s clip.MOV');
+  assert.equal(fileName('attachment; filename="IMG_1.JPG"', 'x'), 'IMG_1.JPG');
+  assert.equal(fileName(null, 'abc'), 'abc');
+  assert.equal(fileName(`inline; filename*=UTF-8''%E0%A4`, 'abc'), 'abc');
 });
