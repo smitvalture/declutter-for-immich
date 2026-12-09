@@ -1,4 +1,4 @@
-// Public share pages (share.smitvalture.in/s/...): our gallery, viewer and upload sheet in front of immich-public-proxy.
+// Public share pages (<your share domain>/s/...): our gallery, viewer and upload sheet in front of immich-public-proxy.
 // No API key: Immich is asked with the visitor's own share slug or key (and, for a password link, the sign-in the
 // visitor got with that password). Files, zips and anything else pass through to the old proxy untouched. Run from the declutter image: node share/main.ts
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
@@ -12,7 +12,9 @@ import { renderLocked, renderMissing, renderPage, route, zipCatalog, zipIds, sha
 
 const IMMICH = (process.env.IMMICH_URL ?? 'http://immich-server:2283').replace(/\/+$/, '') + '/api';
 const OLD_PROXY = (process.env.IPP_URL ?? 'http://ipp:3000').replace(/\/+$/, '');
-const ORIGIN = (process.env.PUBLIC_BASE_URL ?? 'https://share.smitvalture.in').replace(/\/+$/, '');
+// Where visitors reach these pages (https://share.example.com), for the absolute og:image link previews need.
+// Unset: pages still work, but link previews show no picture.
+const ORIGIN = (process.env.PUBLIC_BASE_URL ?? '').trim().replace(/\/+$/, '');
 const PORT = Number(process.env.PORT ?? 3000);
 // The header the reverse proxy in front puts the visitor's address in (cf-connecting-ip, x-real-ip, x-forwarded-for).
 // Unset: the connection's own address, which behind a proxy is the proxy's, so every visitor shares one count.
@@ -267,4 +269,7 @@ createServer(async (req, res) => {
     if (!res.headersSent) res.writeHead(502, { 'content-type': 'text/plain' }).end('The photos are unavailable right now. Try again in a minute.');
     else res.destroy();
   }
-}).listen(PORT, () => console.log(`share pages on :${PORT}, old proxy ${OLD_PROXY}`));
+}).listen(PORT, () => {
+  console.log(`share pages on :${PORT}, old proxy ${OLD_PROXY}`);
+  if (!ORIGIN) console.warn('PUBLIC_BASE_URL is not set: link previews will have no picture');
+});

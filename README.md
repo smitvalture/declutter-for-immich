@@ -117,6 +117,37 @@ server with Immich's library added as a read-only library. Set `JELLYFIN_API_KEY
 Jellyfin sees the files that Immich sees under `IMMICH_MEDIA_ROOT`. Without it, videos play from Immich as they are,
 and the app's video quality choice is hidden.
 
+### Public share pages (optional)
+
+The image also carries `share/`, a nicer gallery, viewer and zip download for Immich's public share links. It sits in
+front of [immich-public-proxy](https://github.com/alangrainger/immich-public-proxy), which keeps serving everything
+it doesn't handle. It needs no API key: Immich is asked with the visitor's own share key. Add it next to `declutter`:
+
+```yaml
+services:
+  share-web:
+    image: ghcr.io/smitvalture/declutter-for-immich:latest
+    container_name: share-web
+    restart: always
+    command: ["node", "share/main.ts"]
+    ports:
+      - "127.0.0.1:3001:3000" # your public reverse proxy or tunnel points here instead of at immich-public-proxy
+    environment:
+      - PUBLIC_BASE_URL=https://share.example.com # the address visitors use, for link-preview pictures
+      - SHARE_IP_HEADER=cf-connecting-ip # the header your proxy puts the visitor's address in
+      - IPP_URL=http://ipp:3000 # immich-public-proxy, as this container reaches it
+    depends_on:
+      - immich-server
+```
+
+| Variable | Default | |
+|---|---|---|
+| `PUBLIC_BASE_URL` | | Public address of the share pages. Unset: pages work, but link previews have no picture |
+| `SHARE_IP_HEADER` | | Header with the visitor's address (`cf-connecting-ip`, `x-real-ip`, `x-forwarded-for`), for password-try limits. Unset: everyone behind the proxy shares one limit |
+| `IMMICH_URL` | `http://immich-server:2283` | Immich, without `/api` |
+| `IPP_URL` | `http://ipp:3000` | immich-public-proxy |
+| `PORT` | `3000` | |
+
 ## Apps
 
 - **Web app:** served by Declutter itself; it can be installed as a PWA.
