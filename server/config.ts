@@ -14,7 +14,7 @@ export type Config = {
   jellyfinKey: string;
   immichRoot: string;
   hostMediaRoot: string;
-  shareHookSecret: string; // shared with the upload service on share.smitvalture.in; empty: its hook is off
+  shareHookSecret: string; // shared with the public share pages' upload service; empty: its hook is off
 };
 
 export function loadConfig(env: Record<string, string | undefined> = process.env): Config {

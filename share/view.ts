@@ -123,9 +123,11 @@ const head = (title: string, extra = '') => `<!doctype html>
 </head>`;
 
 export function renderPage(v: ShareView, origin: string) {
-  const cover = `${origin}/share-web/still/${v.key}/${v.cover}`;
-  const meta = [['og:title', v.title], ['og:description', v.summary], ['og:image', cover], ['og:type', 'website']]
-    .map(([p, c]) => `\n<meta property="${p}" content="${esc(c)}">`).join('') + '\n<meta name="twitter:card" content="summary_large_image">';
+  // og:image must be absolute, so without a public origin there's no preview picture (and a plain card)
+  const cover = origin ? [['og:image', `${origin}/share-web/still/${v.key}/${v.cover}`]] : [];
+  const meta = [['og:title', v.title], ['og:description', v.summary], ...cover, ['og:type', 'website']]
+    .map(([p, c]) => `\n<meta property="${p}" content="${esc(c)}">`).join('') +
+    `\n<meta name="twitter:card" content="${origin ? 'summary_large_image' : 'summary'}">`;
   return `${head(v.title, meta)}
 <body class="${v.single ? 'single' : 'album'}">
 <header class="bar" id="bar">

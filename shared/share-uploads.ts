@@ -1,4 +1,4 @@
-// Photos family add to a shared album through share.smitvalture.in: who sent them, and the notification's words.
+// Photos family add to a shared album through the public share pages (share/): who sent them, and the notification's words.
 // Shared by the server (which records each upload) and the app (which says so).
 
 /** One album and sender's new uploads. */

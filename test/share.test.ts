@@ -107,6 +107,13 @@ test('renderPage: link previews show the title and cover on an absolute address'
   assert.ok(html.includes('<meta property="og:description" content="1 video">'));
 });
 
+test('renderPage: without a public origin, no og:image (it must be absolute) and a plain card', () => {
+  const html = renderPage(shareView(link())!, '');
+  assert.ok(html.includes('<meta property="og:title" content="Shaadi Kiski Hai">'));
+  assert.ok(!html.includes('og:image'));
+  assert.ok(html.includes('<meta name="twitter:card" content="summary">'));
+});
+
 test('renderMissing: a plain page with no data', () => {
   assert.match(renderMissing(), /This link has expired or doesn.t exist/);
 });
