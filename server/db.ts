@@ -125,11 +125,20 @@ export function openStore(path: string) {
   return {
     addSuggestions: (items: NewSuggestion[]): number => inTransaction(() => insertAll(items)),
     /** Write one flagging run: new suggestions plus every asset it evaluated, all or nothing. */
-    commitRun: (items: NewSuggestion[], scannedIds: string[], passScans: { assetId: string; pass: Pass }[] = []): number => inTransaction(() => {
+    // picks: [burst group, its new best shot] for bursts already waiting.
+    commitRun: (items: NewSuggestion[], scannedIds: string[], passScans: { assetId: string; pass: Pass }[] = [], picks: [string, string][] = []): number => inTransaction(() => {
       for (const id of scannedIds) insScanned.run(id);
       for (const p of passScans) insPass.run(p.assetId, p.pass);
+      for (const [groupId, assetId] of picks) sql(`UPDATE suggestion SET best = (asset_id = ?) WHERE group_id = ? AND reason = 'burst' AND status = 'pending'`).run(assetId, groupId);
       return insertAll(items);
     }),
+    /** Burst shots still waiting for a decision, by group, in the order they were taken. */
+    pendingBursts(): Map<string, string[]> {
+      const m = new Map<string, string[]>();
+      for (const r of sql(`SELECT group_id, asset_id FROM suggestion WHERE reason = 'burst' AND status = 'pending' AND group_id IS NOT NULL
+        ORDER BY taken_at, asset_id`).all() as any[]) m.set(r.group_id, [...(m.get(r.group_id) ?? []), r.asset_id]);
+      return m;
+    },
     /** v2 passes keep their own record, so assets v1 already scanned are still checked once by each new pass. */
     isScannedFor(assetId: string, pass: Pass): boolean {
       return sql('SELECT 1 FROM scanned_pass WHERE asset_id = ? AND pass = ?').get(assetId, pass) !== undefined;
