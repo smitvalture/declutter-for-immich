@@ -51,4 +51,6 @@ jobs:
         run: npx -y "$EAS_CLI" update --channel production --environment production --platform android --message "$(git log -1 --format=%s)" --non-interactive
       - if: steps.runtime.outputs.same != 'true'
         name: Native code changed, so build for Play
-        run: npx -y "$EAS_CLI" build --platform android --profile play --auto-submit --non-interactive --no-wait
+        # Waits for the build and its Play submission, so a failed submission fails this run (with --no-wait, build 3
+        # finished on 2026-12-08 but never reached Play, and the over-the-air updates for it reached no phone).
+        run: npx -y "$EAS_CLI" build --platform android --profile play --auto-submit --non-interactive
