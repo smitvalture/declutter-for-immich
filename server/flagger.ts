@@ -334,21 +334,28 @@ export async function runFlagging(o: FlagOptions): Promise<FlagResult> {
     }, 'burst');
   }
   const hashes = new Map(shots.map((x) => [x.id, x.hash]));
+  // A shot where Immich found a face beats one where it found none: the first is scored on its sharpest face, the
+  // other on the centre of the frame, and the two don't compare (a busy background outscores a sharp face; a face
+  // Immich missed is usually blurred or turned away). Then fewest faces with closed eyes, then the sharpest. Eyes
+  // count only when every shot has a reading (a failed check isn't "eyes open"); otherwise sharpness decides.
+  const pickBest = async (members: Asset[]) => {
+    const scores = new Map<string, { faced: boolean; closed: number | null; sharp: number }>();
+    for (const a of members) {
+      await perAsset(a, async () => { scores.set(a.id, { faced: !(await faceless(a)), closed: await closedOf(a), sharp: await bestOf(a) }); });
+    }
+    const byEyes = members.every((a) => scores.get(a.id)?.closed != null);
+    const rank = (a: Asset) => { const s = scores.get(a.id); return [s?.faced ? 0 : 1, byEyes ? s!.closed! : 0, -(s?.sharp ?? 0)]; }; // lower wins
+    return members.reduce((b, a) => {
+      const x = rank(a), y = rank(b), i = x.findIndex((v, k) => v !== y[k]);
+      return i >= 0 && x[i] < y[i] ? a : b;
+    });
+  };
   const found = burstGroups(shots, BURST_WINDOW_MS, burstDist);
   for (const [gi, ids] of found.entries()) {
     report(7, gi, found.length);
     const members = ids.map((id) => byId.get(id)!).filter((a) => !unusable(a));
     if (members.length < 2 || !members.some((a) => newShots.has(a.id))) continue;
-    // Fewest faces with closed eyes wins, then the sharpest. Eyes count only when every shot has a reading
-    // (a failed check isn't "eyes open"); otherwise the burst goes by sharpness alone.
-    const scores = new Map<string, { closed: number | null; sharp: number }>();
-    for (const a of members) await perAsset(a, async () => { scores.set(a.id, { closed: await closedOf(a), sharp: await bestOf(a) }); });
-    const byEyes = members.every((a) => scores.get(a.id)?.closed != null);
-    const rank = (a: Asset) => { const s = scores.get(a.id); return { closed: byEyes ? s!.closed! : 0, sharp: s?.sharp ?? 0 }; };
-    const best = members.reduce((b, a) => {
-      const x = rank(a), y = rank(b);
-      return x.closed < y.closed || (x.closed === y.closed && x.sharp > y.sharp) ? a : b;
-    });
+    const best = await pickBest(members);
     const dist = Math.max(...ids.map((id) => hamming(hashes.get(ids[0])!, hashes.get(id)!))); // as grouped: from the first shot
     for (const a of members) {
       suggest(a, 'burst', DETAIL.burst, { score: dist, groupId: `burst:${members[0].id}`, best: a === best, inAlbum: !notInAlbum.has(a.id) });

@@ -319,6 +319,12 @@ test('if any shot in a burst has no eye reading, the whole burst goes by sharpne
   assert.deepEqual(await kept(burstOf([[9, 1], [2, null]])), ['s0']);
 });
 
+test('a shot where Immich found a face beats one where it found none, whatever their scores (face and centre scores differ in scale)', async () => {
+  const assets = burstOf([[9, null], [4, null]]);
+  assets[1].faces = 1;
+  assert.deepEqual(await kept(assets), ['s1']);
+});
+
 test('a saved closed count is reused, unless asked to rescore', async () => {
   const assets = burstOf([[9, 1], [5, 0]]);
   let asked = 0;
