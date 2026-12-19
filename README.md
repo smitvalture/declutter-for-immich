@@ -24,7 +24,7 @@ Declutter is an independent project, not affiliated with Immich.
 | Category | What it looks for |
 |---|---|
 | Duplicates | Immich's own duplicate groups; Immich's suggested copy is kept |
-| Bursts | Near-identical shots taken together (perceptual hash); the sharpest one (face-aware) is pre-marked to keep, and shots in an album are kept too |
+| Bursts | Near-identical shots taken together (perceptual hash); the sharpest one (face-aware) is pre-marked to keep, and shots in an album are kept too (unless the whole burst is in one) |
 | Blurry / dark photos | Low centre sharpness or brightness, measured on the preview |
 | Dark videos, short videos, big videos | Big videos (over 150 MB) are reviewed biggest first |
 | Screenshots, WhatsApp / social saves, collages | From file names, sources and layout |

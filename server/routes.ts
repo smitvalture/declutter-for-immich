@@ -99,7 +99,8 @@ export function createHandler({ store, immich, flag, staticDir, tz = 'Asia/Kolka
         ...(p.keepIds.length && { keep: p.keepIds }),
         sizeBytes: p.sizeBytes, camera: camera || null, place: place || null, freesBytes: members.reduce((n, o) => n + o.sizeBytes, 0),
         ...(members.some((o) => o.best) && { best: members.find((o) => o.best)!.assetId }),
-        ...(members.some((o) => o.inAlbum) && { albumShots: members.filter((o) => o.inAlbum).map((o) => o.assetId) }),
+        // Album shots start kept, unless every shot is in one (a photographer's whole set): that says nothing about which to keep.
+        ...(members.some((o) => o.inAlbum) && !(members.length > 1 && members.every((o) => o.inAlbum)) && { albumShots: members.filter((o) => o.inAlbum).map((o) => o.assetId) }),
         ...(p.reason === 'burst' && p.groupId && (() => { const k = store.keptIn(p.groupId!); return k.length ? { keptShots: k } : {}; })()),
         ...(duration !== null && { duration }),
       });

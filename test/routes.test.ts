@@ -670,6 +670,16 @@ test('a burst card lists which shots are in albums (I2)', async () => {
   app.close();
 });
 
+test('a burst whose shots are all in albums lists none: the album says nothing about which shot to keep', async () => {
+  const store = openStore(':memory:');
+  store.addSuggestions([s('b1', { reason: 'burst', groupId: 'burst:b1', inAlbum: true }), s('b2', { reason: 'burst', groupId: 'burst:b1', best: true, inAlbum: true }),
+    s('l1', { reason: 'burst', groupId: 'burst:l1', inAlbum: true })]); // a lone shot left of its burst keeps its album protection
+  const app = await serve(store, fakeImmich().immich);
+  const items = (await (await fetch(`${app.base}/api/queue`)).json()).items;
+  assert.deepEqual(items.map((c: any) => [c.assetId, c.albumShots ?? null]), [['b1', null], ['l1', ['l1']]]);
+  app.close();
+});
+
 // ---- v2 project C ----
 test('progress API and threshold reset', async () => {
   const store = openStore(':memory:');
