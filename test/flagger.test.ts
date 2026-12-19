@@ -325,6 +325,17 @@ test('a shot where Immich found a face beats one where it found none, whatever t
   assert.deepEqual(await kept(assets), ['s1']);
 });
 
+test('bursts already waiting are picked again by the current scoring, so an older pick does not stick', async () => {
+  const assets = burstOf([[3, null], [9, null]]);
+  const store = openStore(':memory:');
+  store.addSuggestions(assets.map((a, i) => ({ assetId: a.id, reason: 'burst', detail: 'Burst', score: 1, groupId: 'burst:s0', sizeBytes: 1, batchDate: 'd', takenAt: a.localDateTime, best: i === 0 })));
+  const picked = () => store.nextPending(10).filter((s) => s.best).map((s) => s.assetId);
+  await run(fakeImmich({ assets }), assets, { store, dryRun: true });
+  assert.deepEqual(picked(), ['s0'], 'a dry run changes nothing');
+  await run(fakeImmich({ assets }), assets, { store });
+  assert.deepEqual(picked(), ['s1']);
+});
+
 test('a saved closed count is reused, unless asked to rescore', async () => {
   const assets = burstOf([[9, 1], [5, 0]]);
   let asked = 0;

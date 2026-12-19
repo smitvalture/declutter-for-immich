@@ -361,6 +361,15 @@ export async function runFlagging(o: FlagOptions): Promise<FlagResult> {
       suggest(a, 'burst', DETAIL.burst, { score: dist, groupId: `burst:${members[0].id}`, best: a === best, inAlbum: !notInAlbum.has(a.id) });
     }
   }
+  // Bursts already waiting are picked again with today's scoring, so a pick made by an older scorer never sticks.
+  // Scores are saved, so after the first time this asks Immich only for face counts.
+  const picks: [string, string][] = [];
+  const waitingBursts = on(7) ? [...store.pendingBursts()] : [];
+  for (const [gi, [groupId, ids]] of waitingBursts.entries()) {
+    report(7, gi, waitingBursts.length);
+    const members = ids.map((id) => byId.get(id)).filter((a): a is Asset => !!a && !a.isTrashed);
+    if (members.length >= 2) picks.push([groupId, (await pickBest(members)).id]);
+  }
 
   // Medium confidence below: no favorites, no album photos, no faces.
   // 6. Greeting cards / memes: smart search has no score, so require "not a camera photo".
@@ -448,7 +457,7 @@ export async function runFlagging(o: FlagOptions): Promise<FlagResult> {
   const byReason: Record<string, number> = {};
   for (const c of chosen) byReason[c.reason] = (byReason[c.reason] ?? 0) + 1;
   if (o.dryRun) return { skippedBusy: false, candidates: chosen, added: 0, found: candidates.length, byReason };
-  const added = store.commitRun(chosen, scannedIds, passIds);
+  const added = store.commitRun(chosen, scannedIds, passIds, picks);
 
   // Learn from swipes: tighten a reason's cut-off when Smit keeps most of its suggestions.
   for (const [reason, { def, dir }] of Object.entries(LEARNABLE)) {
