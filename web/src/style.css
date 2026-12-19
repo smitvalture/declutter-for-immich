@@ -217,17 +217,19 @@ h1, h2, p { margin: 0; }
 
 /* Burst picker */
 .burst-row { flex-wrap: wrap; }
-.shot { position: relative; padding: 0; border: 0; background: none; cursor: pointer; border-radius: 8px; }
+.shot { position: relative; border-radius: 8px; }
+.shot-img { position: relative; display: block; padding: 0; border: 0; background: none; cursor: zoom-in; border-radius: 8px; }
 .shot img { width: 56px; height: 56px; object-fit: cover; border-radius: 8px; display: block; }
 .shot-keep img { outline: 2px solid var(--keep); outline-offset: 1px; }
 .shot-del img { opacity: .45; filter: grayscale(.6); }
-/* each photo's fate as a badge: green tick stays, red bin goes */
-.shot-badge { position: absolute; top: -4px; right: -4px; width: 20px; height: 20px; border-radius: 50%; display: grid; place-items: center;
+/* the circle is its own checkbox: tap it to switch keep/delete (the photo itself only shows it) */
+.shot-badge { position: absolute; top: -8px; right: -8px; width: 26px; height: 26px; padding: 0; border: 2px solid var(--surface, #1c1c1e); cursor: pointer;
+  border-radius: 50%; display: grid; place-items: center;
   background: var(--keep); color: var(--on-primary); }
 .shot-del .shot-badge { background: var(--delete); color: var(--on-error); }
 /* the photo on screen: a bar under it */
 .shot-on::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: -7px; height: 3px; border-radius: 2px; background: var(--on-surface); }
-.copies-row.burst-row { padding-bottom: 6px; }
+.copies-row.burst-row { gap: 14px; padding: 8px 8px 6px 0; }
 .shot-best { position: absolute; left: 0; right: 0; bottom: 2px; text-align: center; font-size: 10px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px #000; }
 
 /* Details */
