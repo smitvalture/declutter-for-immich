@@ -179,11 +179,11 @@ export function useReview() {
     else dispatch({ type: 'dropped', assetId: id });
   };
 
-  // One tap switches a photo between Keep and Delete and shows it.
-  const tap = (id: string) => {
+  // Tapping a photo shows it; its circle (or the pill) switches it between Keep and Delete.
+  const show = (id: string) => { if (card) setShownPick({ id: card.assetId, shot: id }); };
+  const toggle = (id: string) => {
     if (!card) return;
     setPicked({ id: card.assetId, keep: toggleKeep(keep, id) });
-    setShownPick({ id: card.assetId, shot: id });
     Haptics.selectionAsync().catch(() => {});
   };
 
@@ -192,7 +192,7 @@ export function useReview() {
     error, toast, dismiss: () => { setError(''); setToast(''); }, busy, leaving, decide, undo, commit,
     canUndo: st.history.length > 0, dropMissing, reload: () => { load(true); counted(); }, api,
     caughtUp: loaded && !error && !card && emptyCategory(category, categories.data ?? []) === 'done',
-    pick: card && plan ? { keep, shown, plan, tap } : null, shown,
+    pick: card && plan ? { keep, shown, plan, show, toggle } : null, shown,
   };
 }
 export type Review = ReturnType<typeof useReview>;

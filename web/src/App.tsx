@@ -258,11 +258,11 @@ export function App({ me }: { me: Me }) {
   const burstKeep = card && pickCard ? selectionFor(card, picked) : new Set<string>();
   const shown = card && pickCard ? shownShot(card, shownPick) : null;
   const plan = card && pickCard ? burstPlan(card, burstKeep) : null;
-  // One tap switches a photo between Keep and Delete and shows it.
-  const tapShot = (id: string) => {
+  // Tapping a photo shows it; its circle (or the pill on the photo) switches it between Keep and Delete.
+  const showShot = (id: string) => { if (card) setShownPick({ id: card.assetId, shot: id }); };
+  const toggleShot = (id: string) => {
     if (!card) return;
     setPicked({ id: card.assetId, keep: toggleKeep(burstKeep, id) });
-    setShownPick({ id: card.assetId, shot: id });
     tick(8);
   };
   const outOfCards = loaded && !error && !card;
@@ -306,7 +306,7 @@ export function App({ me }: { me: Me }) {
           <Snackbar message={error || toast} error={!!error} onDismiss={() => { setError(''); setToast(''); }} />
           {card ? (
             <SwipeCard key={card.assetId} card={card} showId={shown ?? undefined} leaving={leaving} onSwipe={decide} onMissing={dropMissing} onZoomChange={setZoomed}
-              pick={shown && plan ? { keep: burstKeep.has(shown), onToggle: () => tapShot(shown) } : undefined} />
+              pick={shown && plan ? { keep: burstKeep.has(shown), onToggle: () => toggleShot(shown) } : undefined} />
           ) : caughtUp && (
             <div className="empty">
               <span className="empty-icon"><Icon name="check" size={40} /></span>
@@ -343,20 +343,21 @@ export function App({ me }: { me: Me }) {
                     {shotsOf(card).map((id) => {
                       const keep = burstKeep.has(id);
                       return (
-                        <button key={id} className={`shot ${keep ? 'shot-keep' : 'shot-del'}${id === shown ? ' shot-on' : ''}`} aria-current={id === shown}
-                          aria-label={`${id === shown ? 'On screen. ' : ''}${keep ? 'Keeping, tap to delete' : 'Deleting, tap to keep'}`}
-                          onClick={() => tapShot(id)}>
-                          <img src={`/media/${id}/thumb`} alt="" />
-                          <span className="shot-badge"><Icon name={keep ? 'check' : 'delete'} size={14} /></span>
-                          {id === card.best && <span className="shot-best">Sharpest</span>}
-                          {card.reason !== 'burst' && card.keep?.includes(id) && <span className="shot-best">Best</span>}
-                        </button>
+                        <div key={id} className={`shot ${keep ? 'shot-keep' : 'shot-del'}${id === shown ? ' shot-on' : ''}`}>
+                          <button className="shot-img" aria-current={id === shown} aria-label={id === shown ? 'On screen' : 'Show this photo'} onClick={() => showShot(id)}>
+                            <img src={`/media/${id}/thumb`} alt="" />
+                            {id === card.best && <span className="shot-best">Sharpest</span>}
+                            {card.reason !== 'burst' && card.keep?.includes(id) && <span className="shot-best">Best</span>}
+                          </button>
+                          <button className="shot-badge" role="checkbox" aria-checked={keep} aria-label={keep ? 'Keeping. Switch to delete' : 'Deleting. Switch to keep'}
+                            onClick={() => toggleShot(id)}><Icon name={keep ? 'check' : 'delete'} size={14} /></button>
+                        </div>
                       );
                     })}
                   </div>
                   <p className="copies-label">{plan.keepIds.length === 0 && !card.keptShots?.length
                     ? `Delete removes all ${plan.deleteIds.length}.` : `Delete removes ${plan.deleteIds.length}, keeps ${plan.keepIds.length}.${card.keptShots?.length ? ` ${card.keptShots.length} shot${card.keptShots.length > 1 ? 's' : ''} kept earlier stay${card.keptShots.length > 1 ? '' : 's'}.` : ' Keep keeps all.'}`}
-                    {' '}Tap a photo to switch it.
+                    {' '}Tap a photo to see it, its circle to keep or delete it.
                     {plan.keepIds.length > 0 && <button className="copies-delete-all" onClick={() => decide('delete', true)} disabled={busy}>Delete all</button>}</p>
                 </div>
               )}

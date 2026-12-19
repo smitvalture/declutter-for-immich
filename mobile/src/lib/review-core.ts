@@ -99,7 +99,7 @@ export function pickLine(card: Card, plan: { deleteIds: string[]; keepIds: strin
   const what = plan.keepIds.length === 0 && !earlier ? `Delete removes all ${plan.deleteIds.length}.`
     : `Delete removes ${plan.deleteIds.length}, keeps ${plan.keepIds.length}.${earlier
       ? ` ${earlier} shot${earlier > 1 ? 's' : ''} kept earlier stay${earlier > 1 ? '' : 's'}.` : ' Keep keeps all.'}`;
-  return `${what} Tap a photo to switch it.`;
+  return `${what} Tap a photo to see it, its circle to keep or delete it.`;
 }
 
 /** Restore one deleted item (Recently deleted): back from Immich's trash and into the review queue. */

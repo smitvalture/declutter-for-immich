@@ -132,7 +132,7 @@ test('queue and media addresses', () => {
 
 test('the pick-card line says what Delete does, in the web app wording', () => {
   const burst = card({ reason: 'burst', assetId: 'a', group: ['b', 'c'] });
-  const tail = ' Tap a photo to switch it.';
+  const tail = ' Tap a photo to see it, its circle to keep or delete it.';
   assert.equal(pickLine(burst, { deleteIds: ['b', 'c'], keepIds: ['a'] }), 'Delete removes 2, keeps 1. Keep keeps all.' + tail);
   assert.equal(pickLine(burst, { deleteIds: ['a', 'b', 'c'], keepIds: [] }), 'Delete removes all 3.' + tail);
   const restored = card({ reason: 'burst', assetId: 'a', keptShots: ['x'] });

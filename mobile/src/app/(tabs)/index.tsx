@@ -90,7 +90,7 @@ export default function ReviewScreen() {
           style={{ position: 'absolute', left: 12, right: 12, bottom: insets.bottom + 12, borderRadius: 28, padding: 14, gap: 12 }}>
           {r.pick && (
             <View style={{ gap: 8 }}>
-              <ShotStrip card={card} keep={r.pick.keep} shown={r.pick.shown} onTap={r.pick.tap} server={r.server} headers={r.headers} />
+              <ShotStrip card={card} keep={r.pick.keep} shown={r.pick.shown} onShow={r.pick.show} onToggle={r.pick.toggle} server={r.server} headers={r.headers} />
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
                 <Text style={{ flex: 1, color: 'rgba(235,235,245,0.7)', fontSize: 13 }}>{pickLine(card, r.pick.plan)}</Text>
                 {r.pick.plan.keepIds.length > 0 && (
@@ -108,7 +108,7 @@ export default function ReviewScreen() {
               <Text style={{ color: '#f5f5f7', fontSize: 17, fontWeight: '600' }} numberOfLines={1}>{summary(card)}</Text>
               {card.date ? <Text style={{ color: 'rgba(235,235,245,0.6)', fontSize: 14 }}>{shortDate(card.date)}</Text> : null}
             </View>
-            {r.pick && <PickPill keep={r.pick.keep.has(r.pick.shown)} onToggle={() => r.pick!.tap(r.pick!.shown)} />}
+            {r.pick && <PickPill keep={r.pick.keep.has(r.pick.shown)} onToggle={() => r.pick!.toggle(r.pick!.shown)} />}
             <Pressable onPress={() => setInfo(true)} accessibilityRole="button" accessibilityLabel="Details" hitSlop={8}>
               <Icon ios="info.circle" android="info" />
             </Pressable>
